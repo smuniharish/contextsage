@@ -4,13 +4,13 @@ flowchart TB
     trigger -- no --> unchanged(["Return None"])
     trigger -- yes --> parse["Parse, score and identify<br/>must-preserve facts"]
     parse --> compact["Compact structured<br/>content by policy"]
-    compact --> older{"Messages older than<br/>the keep window?"}
-    older -- no --> compacted(["Return compacted history<br/>with event"])
-    older -- yes --> model["LanguageModel.complete"]
-    model -- "raises" --> fallback["Trim safely and add<br/>a recovery notice"]
-    fallback --> recovered(["Return fallback history<br/>with event"])
-    model --> validate{"Required facts and tool<br/>relationships preserved?"}
-    validate -- yes --> result(["Return rewritten history"])
-    validate -- "facts missing" --> restate["Restate missing facts"]
-    restate --> result
-    result --> record["Record agxai lineage<br/>and deliver event"]
+    compact --> reduce{"Summary calls needed?"}
+    reduce -- yes --> chunks["Plan bounded chunks<br/>using selected strategy"]
+    chunks --> model["Count complete request and<br/>call LanguageModel"]
+    model -- "failure" --> failed(["Raise an error; retain<br/>the caller's history"])
+    model --> validate["Restore required facts and<br/>check exact text and tools"]
+    reduce -- no --> validate
+    validate --> fits{"Target budget and<br/>constraints satisfied?"}
+    fits -- no --> failed
+    fits -- yes --> record["Record agxai lineage<br/>and deliver event"]
+    record --> result(["Return rewritten history"])

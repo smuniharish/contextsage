@@ -40,10 +40,14 @@ async def update_history(summarizer, messages, thread_id):
     return messages
 ```
 
-The trigger defaults to the configured token budget. Set
+Configure separate `target_budget` and `summary_budget` values for the actual
+models. The offline example uses illustrative budgets. The trigger defaults
+to the configured target budget. Set
 `trigger=("tokens", n)` or `trigger=("messages", n)` to choose another
-threshold. `keep=("messages", n)` retains the most recent messages outside
-the summary window. See [configuration](../guide/configuration.md) and the
+threshold; overflow is still handled even if that trigger has not fired.
+`keep=("messages", n)` retains the most recent messages outside the summary
+window. See [configuration](../guide/configuration.md),
+[oversized-context reduction](../guide/oversized-context.md) and the
 [custom framework adapter](../guide/integrations.md#custom-frameworks).
 
 ## Use LangChain

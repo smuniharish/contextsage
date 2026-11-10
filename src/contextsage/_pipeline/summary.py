@@ -1,4 +1,4 @@
-"""The summary-model request: prompt, transcript and size limit."""
+"""The summary-model request: prompt and transcript serialization."""
 
 from __future__ import annotations
 
@@ -6,12 +6,10 @@ import json
 from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
-from contextsage.messages import Message
-
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from contextsage.contracts import TokenCounter
+    from contextsage.messages import Message
 
 DEFAULT_SUMMARY_PROMPT = """\
 You maintain the working memory of an AI agent. The conversation below is \
@@ -35,7 +33,6 @@ user, and do not continue the conversation. Reply with the summary only.
 """The default prompt; it must contain a ``{messages}`` placeholder."""
 
 SUMMARY_PREFIX = "Summary of the conversation so far:\n\n"
-TRIM_MARKER = "\n[... earlier messages trimmed to fit the summary budget ...]\n"
 
 
 def transcript(messages: Sequence[Message]) -> str:
@@ -45,6 +42,10 @@ def transcript(messages: Sequence[Message]) -> str:
         attributes = [f"role={quoteattr(message.role)}"]
         if message.name:
             attributes.append(f"name={quoteattr(message.name)}")
+        if message.id and not message.is_summary:
+            attributes.append(f"id={quoteattr(message.id)}")
+        if message.group_id is not None:
+            attributes.append(f"group={quoteattr(message.group_id)}")
         if message.tool_call_id:
             attributes.append(f"tool_call_id={quoteattr(message.tool_call_id)}")
         if message.is_summary:
@@ -61,23 +62,6 @@ def transcript(messages: Sequence[Message]) -> str:
 
 def _arguments(arguments: object) -> str:
     return json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str)
-
-
-async def fit(text: str, limit: int | None, counter: TokenCounter) -> str:
-    """Shorten ``text`` to about ``limit`` tokens by removing its middle.
-
-    A quarter of the kept text comes from the start, which states the task,
-    and three quarters from the end, which holds the latest state.
-    """
-    if limit is None:
-        return text
-    tokens = await counter.count([Message("user", text)])
-    if tokens <= limit:
-        return text
-    keep = len(text) * limit // tokens
-    head = keep // 4
-    tail = keep - head
-    return f"{text[:head]}{TRIM_MARKER}{text[len(text) - tail :]}"
 
 
 def summary_text(reply: str) -> str:

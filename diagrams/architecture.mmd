@@ -6,8 +6,8 @@ flowchart TB
         direction LR
         trigger["Count tokens<br/>and evaluate trigger"] --> parse["Parse and analyze<br/>with parsefabric"]
         parse --> compact["Compact structured<br/>content"]
-        compact --> summarize["Summarize older messages<br/>with LanguageModel"]
-        summarize --> validate["Validate facts<br/>and tool relationships"]
+        compact --> summarize["Reduce budgeted chunks<br/>with LanguageModel"]
+        summarize --> validate["Validate facts, exact text,<br/>tool links and final budget"]
     end
     engine --> engine_flow
     engine_flow --> result["SummarizationResult<br/>and rewritten history"]

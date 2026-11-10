@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 
 from contextsage import ContextSummarizer, Message, ToolCall
 
@@ -46,7 +46,11 @@ HISTORY = [
 
 async def main() -> None:
     async with ContextSummarizer(
-        ScriptedModel("unused"), trigger=("tokens", 1_000), keep=("messages", 20)
+        ScriptedModel("unused"),
+        target_budget=DEMO_BUDGET,
+        summary_budget=DEMO_BUDGET,
+        trigger=("tokens", 1_000),
+        keep=("messages", 20),
     ) as summarizer:
         result = await summarizer.summarize(HISTORY)
     if result is None:

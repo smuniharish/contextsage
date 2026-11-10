@@ -12,13 +12,15 @@ from contextsage import (
     ConfigurationError,
     ContextSummarizer,
     Message,
+    ModelBudget,
     ParsingOptions,
+    ReductionError,
     TokenizerTokenCounter,
     create_agxai_runtime,
 )
 from contextsage._pipeline.decomposition import _classify
 from contextsage._pipeline.lineage import summary_message
-from contextsage._pipeline.summary import TRIM_MARKER, fit, transcript
+from contextsage._pipeline.summary import transcript
 from contextsage._pipeline.window import cutoff, safe_cutoff
 from tests.support.builders import FakeModel, assistant, incident_history, tool, user
 
@@ -40,16 +42,11 @@ def test_transcript_marks_names_tool_calls_and_summaries():
     assert 'summary="true"' in text
 
 
-async def test_fit_keeps_the_start_and_more_of_the_end():
+def test_transcript_keeps_the_middle_of_long_messages():
     text = "".join(f"word{index} " for index in range(400))
-    assert await fit(text, None, COUNTER) == text
-    assert await fit("short", 100, COUNTER) == "short"
-    trimmed = await fit(text, 40, COUNTER)
-    assert TRIM_MARKER in trimmed
-    head, tail = trimmed.split(TRIM_MARKER)
-    assert text.startswith(head)
-    assert text.endswith(tail)
-    assert len(tail) > len(head)
+    rendered = transcript([Message("user", text)])
+    assert text in rendered
+    assert "word200" in rendered
 
 
 def test_safe_cutoff_never_separates_tool_results_from_their_call():
@@ -98,6 +95,8 @@ async def test_cancellation_is_never_swallowed():
         await ParsingOptions(code_detector=Detector()).prepare()
     engine = ContextSummarizer(
         FakeModel(),
+        target_budget=ModelBudget(128_000),
+        same_model_budget=True,
         trigger=("messages", 2),
         parsing=ParsingOptions(code_detector=None, backend=Cancelled()),
     )
@@ -106,18 +105,18 @@ async def test_cancellation_is_never_swallowed():
     await engine.aclose()
 
 
-async def test_orphans_and_missing_facts_are_both_reported():
+async def test_orphans_are_rejected_even_when_facts_need_restoration():
     history = [*incident_history(), tool("late", call="gone", id="late")]
     async with ContextSummarizer(
         FakeModel(),
+        target_budget=ModelBudget(128_000),
+        same_model_budget=True,
         trigger=("messages", 4),
         keep=("messages", 2),
         parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend()),
     ) as engine:
-        result = await engine.summarize(history)
-    assert result is not None
-    assert result.event.validation_status == "failed_unrecovered"
-    assert result.event.recovery_status == "restated_facts"
+        with pytest.raises(ReductionError, match="tool result without its call"):
+            await engine.summarize(history)
 
 
 def test_agxai_runtime_components_are_validated():

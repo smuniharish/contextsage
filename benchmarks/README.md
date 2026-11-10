@@ -24,3 +24,16 @@ timed run uses a new summarizer, so it analyzes the history as if for the first
 time. Results depend on the machine; the
 [performance guide](https://contextsage.readthedocs.io/en/latest/operations/performance/)
 lists reference numbers and tuning advice.
+
+`bench_overflow.py` runs all three native reduction strategies on a synthetic
+one-million-character history, with a scripted model and a deterministic
+character counter. It verifies the configured target and summary-request
+budgets and reports model calls and elapsed time. The smoke case is smaller:
+
+```powershell
+uv run python benchmarks\bench_overflow.py
+uv run python benchmarks\bench_overflow.py --smoke
+```
+
+These character counts and local timings do not predict a real model's token
+usage, provider latency, summary quality or cost.

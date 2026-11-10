@@ -22,6 +22,7 @@ EXAMPLES = Path(__file__).resolve().parent
 EXPECTED = EXAMPLES / "expected"
 OFFLINE = (
     "quickstart",
+    "reduction_strategies",
     "langchain_agent",
     "custom_framework",
     "downstream_customization",

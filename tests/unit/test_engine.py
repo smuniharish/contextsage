@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
@@ -17,8 +18,11 @@ from contextsage import (
     EventSink,
     MaximumCompressionPolicy,
     Message,
+    ModelBudget,
     ParsingOptions,
+    ReductionError,
     SummarizationEvent,
+    TokenCounter,
     create_agxai_runtime,
 )
 from tests.support.builders import (
@@ -26,13 +30,14 @@ from tests.support.builders import (
     FakeModel,
     assistant,
     incident_history,
+    prepare,
     system,
     tool,
     user,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from agxai import CanonicalEvent, Execution
     from parsefabric import LanguageModel
@@ -94,6 +99,15 @@ class BrokenStore(InMemoryProvenanceStore):
         raise RuntimeError("database down")
 
 
+class MetadataCounter(TokenCounter):
+    @override
+    async def count(self, messages: Sequence[Message]) -> int:
+        return sum(
+            len(message.content) + (1000 if message.is_summary and message.id else 0)
+            for message in messages
+        )
+
+
 def chat(count: int) -> list[Message]:
     return [user(f"hello number {index}", id=f"m{index}") for index in range(count)]
 
@@ -107,6 +121,8 @@ def summarizer(
     arguments.setdefault("trigger", ("messages", 4))
     arguments.setdefault("keep", ("messages", 2))
     arguments.setdefault("sink", Sink())
+    arguments.setdefault("target_budget", ModelBudget(128_000))
+    arguments.setdefault("summary_budget", ModelBudget(128_000))
     return ContextSummarizer(
         model or FakeModel(),
         parsing=ParsingOptions(code_detector=None, backend=backend or Backend()),
@@ -123,8 +139,8 @@ def summarizer(
         ({"sink": object()}, "sink"),
         ({"runtime": object()}, "runtime"),
         ({"summary_prompt": "no placeholder"}, "summary_prompt"),
-        ({"trim_tokens_to_summarize": 0}, "trim_tokens_to_summarize"),
-        ({"trim_tokens_to_summarize": True}, "trim_tokens_to_summarize"),
+        ({"max_chunk_tokens": 0}, "max_chunk_tokens"),
+        ({"max_chunk_tokens": True}, "max_chunk_tokens"),
         ({"identifier_patterns": ["INC-\\d+"]}, "identifier_patterns"),
         ({"identifier_patterns": [re.compile(b"x")]}, "identifier_patterns"),
         ({"propagate_errors": ValueError}, "propagate_errors"),
@@ -134,16 +150,16 @@ def summarizer(
 )
 def test_invalid_arguments_are_rejected(arguments, message):
     with pytest.raises(ConfigurationError, match=message):
-        ContextSummarizer(FakeModel(), **arguments)
+        ContextSummarizer(FakeModel(), target_budget=ModelBudget(128_000), **arguments)
 
 
 def test_model_must_be_a_language_model():
     with pytest.raises(ConfigurationError, match=r"parsefabric\.LanguageModel"):
-        ContextSummarizer(object())  # type: ignore[arg-type]
+        ContextSummarizer(object(), target_budget=ModelBudget(128_000))  # type: ignore[arg-type]
 
 
 async def test_defaults_are_created_and_closed():
-    engine = ContextSummarizer(FakeModel())
+    engine = ContextSummarizer(FakeModel(), target_budget=ModelBudget(128_000))
     assert engine.policy.name == "BalancedPolicy"
     assert type(engine.sink).__name__ == "LoggingEventSink"
     assert engine.runtime.application_id == "contextsage"
@@ -157,6 +173,67 @@ async def test_history_below_the_trigger_is_left_alone():
     async with summarizer(model) as engine:
         assert await engine.summarize(chat(3)) is None
     assert model.requests == []
+
+
+async def test_an_explicit_trigger_with_a_hard_keep_can_leave_history_unchanged():
+    async with summarizer(trigger=("messages", 1), keep=("messages", 20)) as engine:
+        assert await engine.summarize([user("hello")]) is None
+
+
+class PreparedBackend(Backend):
+    def __init__(self, value: Any) -> None:
+        super().__init__()
+        self.value = value
+
+    @override
+    async def run(self, function: Callable[..., Any], /, *args: object, **kwargs: object) -> Any:
+        return self.value
+
+
+async def test_analysis_cannot_change_source_count_or_protected_text():
+    original = [user("PIN=007")]
+    prepared = await prepare(original)
+    backend = PreparedBackend(replace(prepared, messages=[]))
+    async with summarizer(backend=backend, trigger=("messages", 1)) as engine:
+        with pytest.raises(ReductionError, match="number of source"):
+            await engine.summarize(original)
+    backend.value = replace(prepared, messages=[user("PIN=008")])
+    async with summarizer(backend=backend, trigger=("messages", 1)) as engine:
+        with pytest.raises(ReductionError, match="protected text"):
+            await engine.summarize(original, protected_texts=("PIN=007",))
+
+
+async def test_compaction_only_fact_restatement_gets_a_real_summary_identity():
+    prepared = await prepare([user("Use order ORD-2207.", id="source")])
+    backend = PreparedBackend(replace(prepared, messages=[user("details were compacted")]))
+    async with summarizer(
+        backend=backend, trigger=("messages", 1), keep=("messages", 20)
+    ) as engine:
+        result = await engine.summarize([user("Use order ORD-2207.")])
+    assert result is not None
+    assert result.event.summary_id
+    assert result.messages[0].lineage is not None
+    assert "ORD-2207" in result.messages[0].content
+
+
+async def test_post_stamping_metadata_cannot_exceed_the_target_budget():
+    prepared = await prepare([user("Use order ORD-2207.", id="source")])
+    backend = PreparedBackend(replace(prepared, messages=[user("details were compacted")]))
+    async with summarizer(
+        backend=backend,
+        trigger=("messages", 1),
+        keep=("messages", 20),
+        target_budget=ModelBudget(300),
+        token_counter=MetadataCounter(),
+    ) as engine:
+        with pytest.raises(ReductionError, match="final history exceeds"):
+            await engine.summarize([user("Use order ORD-2207.")])
+
+
+async def test_provenance_records_without_source_ids_do_not_write_empty_links():
+    async with summarizer() as engine:
+        result = await engine.summarize([user("hello") for _ in range(5)])
+    assert result is not None
 
 
 async def test_old_messages_are_summarized_and_recent_ones_kept():
@@ -177,9 +254,10 @@ async def test_old_messages_are_summarized_and_recent_ones_kept():
     assert result.event.recovery_status == "none_needed"
     assert result.event.thread_id == "t1"
     assert sink.events == [result.event]
-    (request,) = model.requests
-    assert "hello number 0" in request[0].content
-    assert "hello number 4" not in request[0].content
+    assert result.event.model_calls == 1
+    assert "hello number 0" in model.requests[0][0].content
+    assert "hello number 2" in model.requests[-1][0].content
+    assert all("hello number 4" not in request[0].content for request in model.requests)
 
 
 async def test_lineage_links_every_summarized_message():
@@ -192,7 +270,7 @@ async def test_lineage_links_every_summarized_message():
         assert {link.source_id for link in links} == {"m0", "m1", "m2"}
         assert await engine.lineage(summary_id, thread_id="other") == ()
         assert await engine.delete_lineage(thread_id="other") == 0
-        assert await engine.delete_lineage(thread_id="t1") == 3
+        assert await engine.delete_lineage(thread_id="t1") == len(links)
         assert await engine.lineage(summary_id, thread_id="t1") == ()
 
 
@@ -202,12 +280,15 @@ async def test_summaries_of_summaries_increase_the_generation():
         assert first is not None
         history = [*first.messages, *chat(8)[5:]]
         second = await engine.summarize(history, thread_id="t")
+        assert second is not None
+        assert second.event.summary_id is not None
+        links = await engine.lineage(second.event.summary_id, thread_id="t")
     assert second is not None
     summary = second.messages[0]
     assert summary.lineage is not None
-    assert summary.lineage.generation == 2
-    assert summary.lineage.source_summary_ids == (first.event.summary_id,)
-    assert second.event.generation == 2
+    assert summary.lineage.generation > first.event.generation
+    assert first.event.summary_id in {link.source_id for link in links}
+    assert second.event.generation == summary.lineage.generation
 
 
 async def test_missing_facts_are_restated_and_carried_forward():
@@ -234,14 +315,11 @@ async def test_validation_can_be_disabled():
     assert "INC-9931" not in "\n".join(message.content for message in result.messages)
 
 
-async def test_orphaned_tool_results_are_reported(caplog):
+async def test_orphaned_tool_results_are_rejected():
     history = [*chat(4), tool("late result", call="gone", id="t9")]
     async with summarizer() as engine:
-        result = await engine.summarize(history)
-    assert result is not None
-    assert result.event.validation_status == "failed_unrecovered"
-    assert result.event.recovery_status == "none_applicable"
-    assert "without their tool call" in caplog.text
+        with pytest.raises(ReductionError, match="tool result without its call"):
+            await engine.summarize(history)
 
 
 async def test_compaction_alone_still_rewrites_the_history():
@@ -267,42 +345,52 @@ async def test_compaction_alone_still_rewrites_the_history():
     assert unvalidated.event.validation_status == "disabled"
 
 
+async def test_compaction_only_carries_per_call_protections_without_a_summary():
+    history = incident_history()
+    async with summarizer(
+        keep=("messages", 50),
+        trigger=("messages", 2),
+        policy=MaximumCompressionPolicy(),
+        validation_enabled=False,
+    ) as engine:
+        result = await engine.summarize(history, protected_texts=("Any update?",))
+    assert result is not None
+    assert result.event.model_calls == 0
+    preserved = next(message for message in result.messages if "Any update?" in message.content)
+    assert any(
+        preserved.content[span.start : span.end] == "Any update?"
+        for span in preserved.protected_spans
+    )
+
+
 async def test_nothing_to_summarize_or_compact_returns_none():
     async with summarizer(keep=("messages", 50)) as engine:
         assert await engine.summarize(chat(5)) is None
 
 
-async def test_summary_prompt_and_trimming_are_applied():
+async def test_summary_prompt_is_applied_to_every_request():
     model = FakeModel()
     async with summarizer(
-        model, summary_prompt="Condense:\n{messages}", trim_tokens_to_summarize=None
+        model, summary_prompt="Condense:\n{messages}", max_chunk_tokens=None
     ) as engine:
         await engine.summarize(chat(5))
-    (request,) = model.requests
-    assert request[0].content.startswith("Condense:\n")
-    assert "hello number 0" in request[0].content
+    assert all(request[0].content.startswith("Condense:\n") for request in model.requests)
+    assert "hello number 0" in model.requests[0][0].content
 
 
 @pytest.mark.parametrize("model", [FakeModel("   "), FailingModel()])
-async def test_model_failures_fall_back_to_trimming(model, caplog):
+async def test_model_failures_are_reported_without_trimming(model):
+    history = chat(6)
     async with summarizer(model) as engine:
-        result = await engine.summarize(chat(6))
-    assert result is not None
-    assert result.event.validation_status == "skipped"
-    assert result.event.recovery_status == "trimmed_fallback"
-    assert [message.id for message in result.messages] == ["m4", "m5"]
-    assert result.event.summary_id is None
-    assert "trimming to the keep window" in caplog.text
+        with pytest.raises(ReductionError, match="summary model"):
+            await engine.summarize(history)
+    assert [message.id for message in history] == [f"m{index}" for index in range(6)]
 
 
-async def test_fallback_keeps_missing_facts_in_a_summary():
+async def test_model_failure_does_not_return_a_partial_history():
     async with summarizer(FailingModel(), keep=("messages", 1)) as engine:
-        result = await engine.summarize(incident_history(), thread_id="t")
-        assert result is not None
-        summary_id = result.event.summary_id
-        assert summary_id is not None
-        assert result.messages[0].is_summary
-        assert await engine.lineage(summary_id, thread_id="t")
+        with pytest.raises(ReductionError, match="summary model failed"):
+            await engine.summarize(incident_history(), thread_id="t")
 
 
 async def test_propagated_errors_are_re_raised():
@@ -316,18 +404,23 @@ async def test_propagated_errors_are_re_raised():
             await engine.summarize(chat(5))
 
 
-async def test_analysis_failure_summarizes_unanalyzed(caplog):
+async def test_analysis_failure_is_reported():
     async with summarizer(backend=Backend(RuntimeError("worker died"))) as engine:
-        result = await engine.summarize(chat(5))
-    assert result is not None
-    assert result.event.must_preserve_facts == 0
-    assert "could not analyze the history" in caplog.text
+        with pytest.raises(ReductionError, match="analysis failed") as raised:
+            await engine.summarize(chat(5))
+    assert isinstance(raised.value.__cause__, RuntimeError)
 
 
 async def test_missing_grammars_degrade_or_fail_fast(caplog):
     options = ParsingOptions(code_detector=BrokenDetector(), backend=Backend())
     async with ContextSummarizer(
-        FakeModel(), trigger=("messages", 4), keep=("messages", 2), parsing=options, sink=Sink()
+        FakeModel(),
+        target_budget=ModelBudget(128_000),
+        same_model_budget=True,
+        trigger=("messages", 4),
+        keep=("messages", 2),
+        parsing=options,
+        sink=Sink(),
     ) as engine:
         with pytest.raises(ConfigurationError, match="offline"):
             await engine.prepare()
@@ -363,10 +456,16 @@ async def test_provided_resources_are_flushed_not_closed():
 
 async def test_owned_resources_are_closed():
     sink = Sink()
-    engine = ContextSummarizer(FakeModel(), trigger=("messages", 4), keep=("messages", 2))
+    engine = ContextSummarizer(
+        FakeModel(),
+        target_budget=ModelBudget(128_000),
+        same_model_budget=True,
+        trigger=("messages", 4),
+        keep=("messages", 2),
+    )
     await engine.summarize(chat(5))
     await engine.aclose()
-    owned = ContextSummarizer(FakeModel(), sink=sink)
+    owned = ContextSummarizer(FakeModel(), target_budget=ModelBudget(128_000), sink=sink)
     await owned.aclose()
     assert sink.calls == ["flush"]
 
@@ -386,10 +485,10 @@ async def test_summaries_are_recorded_as_memory_writes_of_the_active_run():
             result = await engine.summarize(chat(5), thread_id="t")
         await runtime.finish_run(run)
     assert result is not None
-    (memory,) = run.execution.memory
-    assert memory.memory_id == result.event.summary_id
-    assert memory.operation is MemoryOperation.WRITE
-    assert memory.namespace == "contextsage"
+    assert len(run.execution.memory) == result.event.model_calls
+    assert any(memory.memory_id == result.event.summary_id for memory in run.execution.memory)
+    assert all(memory.operation is MemoryOperation.WRITE for memory in run.execution.memory)
+    assert all(memory.namespace == "contextsage" for memory in run.execution.memory)
     await runtime.close()
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from contextsage._pipeline.importance import score
@@ -11,13 +12,71 @@ from contextsage._pipeline.preservation import classify, extract_facts
 from contextsage._pipeline.reconstruction import rebuild
 from contextsage._pipeline.relationships import find_contradictions
 from contextsage._pipeline.transformation import compact, plan
+from contextsage._pipeline.validation import canonical, contains, validate
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from contextsage._pipeline.decomposition import Decomposer
+    from contextsage._pipeline.models import Unit
     from contextsage.contracts import PreservationPolicy
-    from contextsage.messages import Message
+    from contextsage.messages import Fact, Message
+
+logger = logging.getLogger("contextsage")
+
+
+def _retain_facts(
+    messages: Sequence[Message],
+    units: Sequence[Unit],
+    replacements: dict[str, str],
+    facts: Sequence[Fact],
+) -> tuple[list[Message], int]:
+    compacted = rebuild(messages, units, replacements)
+    if not replacements or not facts:
+        return compacted, len(replacements)
+
+    missing = validate(compacted, facts).missing
+    if not missing:
+        return compacted, len(replacements)
+    originally_missing = set(validate(messages, facts).missing)
+    present = tuple(fact for fact in facts if fact not in originally_missing)
+    missing = tuple(fact for fact in missing if fact not in originally_missing)
+    safe = dict(replacements)
+    focus = missing
+    while missing:
+        required = {canonical(part) for fact in focus for part in fact.required}
+        # A cascading loss widens the next pass to every originally present fact.
+        focus = present
+        before = len(safe)
+        for unit in units:
+            if unit.unit_id in safe:
+                original = canonical(unit.text)
+                rewritten = canonical(safe[unit.unit_id])
+                if any(
+                    contains(original, part) and not contains(rewritten, part) for part in required
+                ):
+                    del safe[unit.unit_id]
+        if len(safe) == before:
+            changed = {unit.message_index for unit in units if unit.unit_id in safe}
+            restore: set[int] = set()
+            for index in changed:
+                original = canonical(messages[index].content)
+                rewritten = canonical(compacted[index].content)
+                if any(
+                    contains(original, part) and not contains(rewritten, part) for part in required
+                ):
+                    restore.add(index)
+            safe = {
+                unit.unit_id: safe[unit.unit_id]
+                for unit in units
+                if unit.unit_id in safe and unit.message_index not in restore
+            }
+            if len(safe) == before:
+                logger.warning("contextsage skipped compaction to preserve required facts")
+                return list(messages), 0
+        compacted = rebuild(messages, units, safe)
+        missing = validate(compacted, present).missing
+    return compacted, len(safe)
 
 
 class Pipeline:
@@ -58,8 +117,9 @@ class Pipeline:
             for unit, lossy in plan(units, preservation, messages)
             if (text := compact(unit, mode=mode, lossy=lossy)) is not None
         }
+        compacted, compacted_units = _retain_facts(messages, units, replacements, facts)
         return Prepared(
-            messages=rebuild(messages, units, replacements),
+            messages=compacted,
             analysis=Analysis(
                 units=units,
                 importance=importance,
@@ -67,5 +127,5 @@ class Pipeline:
                 contradictions=contradictions,
                 facts=facts,
             ),
-            compacted_units=len(replacements),
+            compacted_units=compacted_units,
         )

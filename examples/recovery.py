@@ -1,10 +1,10 @@
-"""Keep the agent running when the summary model fails.
+"""Handle a summary-model failure without silently discarding context.
 
 Run: python examples/recovery.py
 
-The summary model is unavailable. Instead of failing the agent turn,
-ContextSage trims the history to the ``keep`` window, never orphaning a tool
-result, and restates the facts that the trimmed messages carried.
+The summary model is unavailable. ContextSage raises a `ReductionError` and
+leaves the caller's original history unchanged. The application can retry,
+switch to an explicitly configured alternative, or report the failure.
 """
 
 from __future__ import annotations
@@ -12,10 +12,10 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, override
 
-from _shared import first_line
+from _shared import DEMO_BUDGET
 from parsefabric import LanguageModel
 
-from contextsage import ContextSummarizer, Message, ToolCall
+from contextsage import ContextSummarizer, Message, ReductionError, ToolCall
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -43,22 +43,20 @@ HISTORY = [
 
 
 async def main() -> None:
-    async with ContextSummarizer(
-        UnavailableModel(), trigger=("messages", 6), keep=("messages", 2)
-    ) as summarizer:
-        result = await summarizer.summarize(HISTORY)
-    if result is None:
-        raise SystemExit("The history did not trigger summarization.")
-
-    print("History after the fallback:")
-    for message in result.messages:
-        calls = ", ".join(call.name for call in message.tool_calls)
-        print(f"  {message.role:<9} {first_line(message.content, 100) or f'calls {calls}'}")
-        for line in message.content.splitlines()[1:]:
-            print(f"            {line}" if line else "")
-    event = result.event
-    print()
-    print(f"validation: {event.validation_status}, recovery: {event.recovery_status}")
+    try:
+        async with ContextSummarizer(
+            UnavailableModel(),
+            target_budget=DEMO_BUDGET,
+            summary_budget=DEMO_BUDGET,
+            trigger=("messages", 6),
+            keep=("messages", 2),
+        ) as summarizer:
+            await summarizer.summarize(HISTORY)
+    except ReductionError as error:
+        print(f"Summary failed: {error}")
+        print(f"Original history retained: {len(HISTORY)} messages")
+    else:
+        raise SystemExit("The unavailable model did not report a failure.")
 
 
 if __name__ == "__main__":

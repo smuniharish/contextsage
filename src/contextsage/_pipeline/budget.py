@@ -8,7 +8,6 @@ from typing import Literal
 
 from contextsage.errors import ConfigurationError
 
-DEFAULT_MAXIMUM_CONTEXT_TOKENS = 128_000
 _KINDS = ("tokens", "messages", "fraction")
 
 type Clause = tuple[tuple[str, float], ...]
@@ -75,6 +74,7 @@ class Budget:
     summarization_overhead_tokens: int
 
     def __post_init__(self) -> None:
+        validate_maximum_context_tokens(self.maximum_context_tokens)
         if (
             isinstance(self.reserved_output_tokens, bool)
             or not isinstance(self.reserved_output_tokens, int)

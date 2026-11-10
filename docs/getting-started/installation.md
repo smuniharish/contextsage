@@ -53,8 +53,11 @@ unfenced source code. Its grammars are prepared lazily on the first
 summarization. To verify availability during application startup:
 
 ```python
-async def prepare_summarizer(model):
-    async with ContextSummarizer(model) as summarizer:
+from contextsage import ContextSummarizer
+
+
+async def prepare_summarizer(model, target_budget):
+    async with ContextSummarizer(model, target_budget=target_budget) as summarizer:
         await summarizer.prepare()
 ```
 

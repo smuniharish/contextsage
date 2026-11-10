@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from _shared import EventCollector, chat_model
+from _shared import EventCollector, chat_model, live_budget
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRequest, ModelResponse, wrap_model_call
 from langchain_core.messages import HumanMessage, ToolMessage
@@ -63,7 +63,12 @@ async def main() -> None:
     async with chat_model() as model:
         sink = EventCollector()
         middleware = IntelligentSummarizationMiddleware(
-            model, trigger=("tokens", 2_000), keep=("messages", 6), sink=sink
+            model,
+            target_budget=live_budget(),
+            same_model_budget=True,
+            trigger=("tokens", 2_000),
+            keep=("messages", 6),
+            sink=sink,
         )
         triage = create_agent(
             model,

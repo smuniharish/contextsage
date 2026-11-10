@@ -166,7 +166,3 @@ class Prepared:
     messages: list[Message]
     analysis: Analysis
     compacted_units: int
-
-
-EMPTY_ANALYSIS = Analysis(units=(), importance={}, preservation={}, contradictions=(), facts=())
-"""The analysis of a history that could not be analyzed."""

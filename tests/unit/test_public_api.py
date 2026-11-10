@@ -239,6 +239,10 @@ async def test_opentelemetry_sink_records_every_instrument():
         "contextsage.compression_ratio",
         "contextsage.compacted_units",
         "contextsage.duration",
+        "contextsage.model_calls",
+        "contextsage.reduction_passes",
+        "contextsage.source_chunks",
+        "contextsage.max_request_tokens",
     }
     provider.shutdown()
     await OpenTelemetryEventSink().emit(event())

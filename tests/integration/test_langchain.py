@@ -21,8 +21,19 @@ from langgraph.errors import GraphBubbleUp
 from parsefabric import ChatMessage as PromptMessage
 from parsefabric.execution import AsyncExecutionBackend
 
-from contextsage import ConfigurationError, Message, ParsingOptions, SummaryLineage, ToolCall
+from contextsage import (
+    ConfigurationError,
+    Message,
+    ModelBudget,
+    ParsingOptions,
+    ProtectedSpan,
+    ReductionError,
+    SummaryLineage,
+    ToolCall,
+)
 from contextsage.integrations.langchain import (
+    GROUP_KEY,
+    PROTECTED_SPANS_KEY,
     IntelligentSummarizationMiddleware,
     LangChainAdapter,
     LangChainSummaryModel,
@@ -48,6 +59,9 @@ class Failing(GenericFakeChatModel):
 def middleware(model: Any = None, **arguments: Any) -> IntelligentSummarizationMiddleware:
     arguments.setdefault("trigger", ("messages", 4))
     arguments.setdefault("keep", ("messages", 2))
+    if "maximum_context_tokens" not in arguments:
+        arguments.setdefault("target_budget", ModelBudget(128_000))
+    arguments.setdefault("summary_budget", ModelBudget(128_000))
     return IntelligentSummarizationMiddleware(
         model if model is not None else fake(),
         parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend()),
@@ -190,8 +204,11 @@ async def test_token_counter_uses_the_counting_function():
 async def test_middleware_configuration():
     with pytest.raises(ConfigurationError, match="LangChainAdapter"):
         IntelligentSummarizationMiddleware(fake(), adapter=object())  # type: ignore[arg-type]
-    sized = middleware(fake(profile={"max_input_tokens": 50_000}))
-    assert sized.summarizer._budget.maximum_context_tokens == 50_000
+    sized = IntelligentSummarizationMiddleware(
+        fake(profile={"max_input_tokens": 50_000}), target_budget=ModelBudget(128_000)
+    )
+    assert sized.summarizer._budget.maximum_context_tokens == 128_000
+    assert sized.summarizer._summary_budget == ModelBudget(50_000)
     explicit = middleware(fake(profile={"max_input_tokens": 50_000}), maximum_context_tokens=9000)
     assert explicit.summarizer._budget.maximum_context_tokens == 9000
     await sized.aclose()
@@ -208,8 +225,8 @@ async def test_before_model_replaces_the_history():
     assert summary.additional_kwargs["lc_source"] == "summarization"
     assert [message.id for message in kept] == ["m3", "m4"]
     links = await hook.alineage(summary.id, thread_id="t1")
-    assert {link.source_id for link in links} == {"m0", "m1", "m2"}
-    assert await hook.adelete_lineage(thread_id="t1") == 3
+    assert {"m0", "m1", "m2"} <= {link.source_id for link in links}
+    assert await hook.adelete_lineage(thread_id="t1") == len(links)
     await hook.aclose()
 
 
@@ -226,12 +243,11 @@ async def test_graph_control_flow_is_never_swallowed():
     hook = middleware(Failing(messages=iter(()), error=GraphBubbleUp()))
     with pytest.raises(GraphBubbleUp):
         await hook.abefore_model({"messages": history(5)}, runtime())
-    fallback = middleware(Failing(messages=iter(()), error=RuntimeError("down")))
-    update = await fallback.abefore_model({"messages": history(5)}, runtime())
-    assert update is not None
-    assert [message.id for message in update["messages"][1:]] == ["m3", "m4"]
+    failed = middleware(Failing(messages=iter(()), error=RuntimeError("down")))
+    with pytest.raises(ReductionError, match="summary model failed"):
+        await failed.abefore_model({"messages": history(5)}, runtime())
     await hook.aclose()
-    await fallback.aclose()
+    await failed.aclose()
 
 
 def agent(hook: IntelligentSummarizationMiddleware) -> Any:
@@ -252,7 +268,7 @@ async def test_agent_history_is_summarized_and_checkpointed():
     assert [message.id for message in rest[:2]] == ["m3", "m4"]
     assert rest[-1].content == "final answer"
     links = await hook.alineage(summary.id, thread_id="agent-thread")
-    assert {link.source_id for link in links} == {"m0", "m1", "m2"}
+    assert {"m0", "m1", "m2"} <= {link.source_id for link in links}
     state = await graph.aget_state(config)
     assert state.values["messages"][0].id == summary.id
     await hook.aclose()
@@ -278,7 +294,9 @@ async def test_summary_model_calls_are_hidden_or_tagged_in_streams():
         )
         if metadata.get("lc_source") == "summarization"
     ]
-    assert "".join(str(content) for content in tagged) == SUMMARY
+    combined = "".join(str(content) for content in tagged)
+    assert combined
+    assert combined.replace(SUMMARY, "") == ""
     await hook.aclose()
 
 
@@ -287,3 +305,40 @@ def test_synchronous_agents_are_supported():
     result = agent(hook).invoke({"messages": history(5)}, {"configurable": {"thread_id": "sync"}})
     assert result["messages"][0].additional_kwargs["lc_source"] == "summarization"
     asyncio.run(hook.aclose())
+
+
+def test_group_and_exact_span_metadata_round_trip():
+    original = HumanMessage(
+        content="Exact VALUE and other text",
+        additional_kwargs={
+            GROUP_KEY: "task-a",
+            PROTECTED_SPANS_KEY: [{"start": 0, "end": 11}],
+        },
+    )
+    message = ADAPTER.to_message(original)
+    assert message.group_id == "task-a"
+    assert message.protected_spans == (ProtectedSpan(0, 11),)
+    assert ADAPTER.from_message(message) is original
+    fresh = Message(
+        "user", message.content, group_id=message.group_id, protected_spans=message.protected_spans
+    )
+    assert ADAPTER.to_message(ADAPTER.from_message(fresh)) == fresh
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {GROUP_KEY: ""},
+        {GROUP_KEY: 1},
+        {PROTECTED_SPANS_KEY: "not spans"},
+        {PROTECTED_SPANS_KEY: [1]},
+        {PROTECTED_SPANS_KEY: [{"start": "0", "end": 2}]},
+        {PROTECTED_SPANS_KEY: [{"start": True, "end": 2}]},
+        {PROTECTED_SPANS_KEY: [{"start": 0, "end": None}]},
+        {PROTECTED_SPANS_KEY: [{"start": -1, "end": 2}]},
+        {PROTECTED_SPANS_KEY: [{"start": 0, "end": 100}]},
+    ],
+)
+def test_invalid_group_and_protection_metadata_is_reported(metadata):
+    with pytest.raises(ConfigurationError):
+        ADAPTER.to_message(HumanMessage(content="short", additional_kwargs=metadata))

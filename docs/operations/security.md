@@ -7,15 +7,16 @@ requirements.
 
 ## Data handled
 
-- **Summary-model input:** the history outside `keep`, after deterministic
-  compaction, is sent through the configured `LanguageModel`. The provider
-  determines where that request is processed.
+- **Summary-model input:** selected chunks, summaries and applicable prior
+  group context after deterministic compaction are sent through the configured
+  `LanguageModel`. The provider determines where requests are processed.
 - **Returned history:** summaries and restated facts are returned to the
-  application. Summary lineage and required facts are part of the `Message`
-  metadata.
+  application. Summary lineage, required facts and exact protected text can
+  be part of `Message` metadata or checkpoints and must be treated as
+  sensitive.
 - **Events:** `SummarizationEvent` contains counts, statuses, ratios, a
   thread ID and summary ID where configured. It does not contain message
-  content, tool output or credentials.
+  content, tool output, group labels or credentials.
 - **Provenance:** agxai links contain message and summary identifiers. A
   custom store controls where those identifiers are persisted.
 - **Parsing resources:** the default code detector may load grammar assets

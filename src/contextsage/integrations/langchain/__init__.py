@@ -19,12 +19,12 @@ from typing import TYPE_CHECKING, Any, override
 
 from parsefabric import LanguageModel
 
-from contextsage._pipeline.budget import DEFAULT_MAXIMUM_CONTEXT_TOKENS
 from contextsage._pipeline.summary import DEFAULT_SUMMARY_PROMPT
 from contextsage.contracts import FrameworkAdapter, TokenCounter
 from contextsage.engine import ContextSummarizer
 from contextsage.errors import ConfigurationError
-from contextsage.messages import Message, SummaryLineage, ToolCall
+from contextsage.messages import Message, ProtectedSpan, SummaryLineage, ToolCall
+from contextsage.reduction import ModelBudget, ReductionStrategy
 
 try:
     from langchain.agents.middleware.internal_call_transformer import (
@@ -64,7 +64,9 @@ if TYPE_CHECKING:
     from contextsage.parsing import ParsingOptions
 
 __all__ = [
+    "GROUP_KEY",
     "LINEAGE_KEY",
+    "PROTECTED_SPANS_KEY",
     "IntelligentSummarizationMiddleware",
     "LangChainAdapter",
     "LangChainSummaryModel",
@@ -73,6 +75,12 @@ __all__ = [
 
 LINEAGE_KEY = "contextsage"
 """Key of the lineage record in a summary message's ``additional_kwargs``."""
+
+GROUP_KEY = "contextsage_group"
+"""Key of an explicit group label in a message's ``additional_kwargs``."""
+
+PROTECTED_SPANS_KEY = "contextsage_protected_spans"
+"""Key of exact protected character ranges in ``additional_kwargs``."""
 
 _SUMMARY_SOURCE = "summarization"
 _CHAT_ROLES: Mapping[str, Role] = {
@@ -92,7 +100,8 @@ class LangChainAdapter(FrameworkAdapter[BaseMessage]):
     Summaries are ``HumanMessage`` objects marked with
     ``additional_kwargs={"lc_source": "summarization"}``, with the lineage
     record under ``additional_kwargs["contextsage"]``. Messages whose content
-    is not plain text, such as image blocks, are never rewritten.
+    is not plain text, such as image blocks, are never rewritten. Group labels
+    and protected spans use `GROUP_KEY` and `PROTECTED_SPANS_KEY`.
     """
 
     @property
@@ -112,6 +121,32 @@ class LangChainAdapter(FrameworkAdapter[BaseMessage]):
                 ToolCall(call.get("id") or "", call["name"], dict(call["args"]))
                 for call in native.tool_calls
             )
+        group_id = kwargs.get(GROUP_KEY)
+        if group_id is not None and (not isinstance(group_id, str) or not group_id.strip()):
+            raise ConfigurationError("LangChain message group must be a nonempty string")
+        raw_spans = kwargs.get(PROTECTED_SPANS_KEY, ())
+        if not isinstance(raw_spans, (list, tuple)):
+            raise ConfigurationError("LangChain message protected spans must be a list")
+        spans: list[ProtectedSpan] = []
+        for value in raw_spans:
+            if not isinstance(value, Mapping):
+                raise ConfigurationError("LangChain protected spans must contain start and end")
+            start, end = value.get("start"), value.get("end")
+            if (
+                isinstance(start, bool)
+                or not isinstance(start, int)
+                or isinstance(end, bool)
+                or not isinstance(end, int)
+            ):
+                raise ConfigurationError("LangChain protected spans must contain integer offsets")
+            try:
+                spans.append(ProtectedSpan(start, end))
+            except ValueError as error:
+                raise ConfigurationError(
+                    "LangChain message has an invalid protected span"
+                ) from error
+        if any(span.end > len(native.text) for span in spans):
+            raise ConfigurationError("LangChain protected spans must be inside message text")
         return Message(
             _role(native),
             native.text,
@@ -121,6 +156,8 @@ class LangChainAdapter(FrameworkAdapter[BaseMessage]):
             tool_call_id=native.tool_call_id if isinstance(native, ToolMessage) else None,
             rewritable=isinstance(native.content, str),
             lineage=lineage,
+            group_id=group_id,
+            protected_spans=tuple(spans),
             native=native,
         )
 
@@ -131,17 +168,14 @@ class LangChainAdapter(FrameworkAdapter[BaseMessage]):
             if self.to_message(native) == message:
                 return native
             update: dict[str, Any] = {"content": message.content}
-            if message.lineage is not None:
-                update["additional_kwargs"] = _summary_kwargs(
-                    native.additional_kwargs, message.lineage
-                )
+            update["additional_kwargs"] = _message_kwargs(native.additional_kwargs, message)
             return native.model_copy(update=update)
         if message.lineage is not None:
             return HumanMessage(
                 content=message.content,
                 id=message.id,
                 name=message.name,
-                additional_kwargs=_summary_kwargs({}, message.lineage),
+                additional_kwargs=_message_kwargs({}, message),
             )
         return _new_message(message)
 
@@ -157,15 +191,36 @@ def _summary_kwargs(kwargs: Mapping[str, Any], lineage: SummaryLineage) -> dict[
     return {**kwargs, "lc_source": _SUMMARY_SOURCE, LINEAGE_KEY: lineage.to_dict()}
 
 
+def _message_kwargs(kwargs: Mapping[str, Any], message: Message) -> dict[str, Any]:
+    result = dict(kwargs)
+    if message.lineage is not None:
+        result = _summary_kwargs(result, message.lineage)
+    if message.group_id is not None:
+        result[GROUP_KEY] = message.group_id
+    else:
+        result.pop(GROUP_KEY, None)
+    if message.protected_spans:
+        result[PROTECTED_SPANS_KEY] = [
+            {"start": span.start, "end": span.end} for span in message.protected_spans
+        ]
+    else:
+        result.pop(PROTECTED_SPANS_KEY, None)
+    return result
+
+
 def _new_message(message: Message) -> BaseMessage:
+    kwargs = _message_kwargs({}, message)
     match message.role:
         case "system":
-            return SystemMessage(content=message.content, id=message.id, name=message.name)
+            return SystemMessage(
+                content=message.content, id=message.id, name=message.name, additional_kwargs=kwargs
+            )
         case "assistant":
             return AIMessage(
                 content=message.content,
                 id=message.id,
                 name=message.name,
+                additional_kwargs=kwargs,
                 tool_calls=[
                     {
                         "id": call.id,
@@ -182,9 +237,12 @@ def _new_message(message: Message) -> BaseMessage:
                 id=message.id,
                 name=message.name,
                 tool_call_id=message.tool_call_id or "",
+                additional_kwargs=kwargs,
             )
         case _:
-            return HumanMessage(content=message.content, id=message.id, name=message.name)
+            return HumanMessage(
+                content=message.content, id=message.id, name=message.name, additional_kwargs=kwargs
+            )
 
 
 class LangChainSummaryModel(LanguageModel):
@@ -224,7 +282,7 @@ class LangChainSummaryModel(LanguageModel):
 
     @property
     def max_input_tokens(self) -> int | None:
-        """The context window from the model's profile, if it declares one."""
+        """The input token limit from the model's profile, if it declares one."""
         profile = getattr(self._model, "profile", None)
         if isinstance(profile, Mapping):
             value = profile.get("max_input_tokens")
@@ -314,6 +372,7 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
         ```python
         from langchain.agents import create_agent
 
+        from contextsage import ModelBudget
         from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
 
         agent = create_agent(
@@ -322,6 +381,8 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
             middleware=[
                 IntelligentSummarizationMiddleware(
                     "openai:gpt-5-mini",
+                    target_budget=ModelBudget(128_000),
+                    summary_budget=ModelBudget(64_000),
                     trigger=("tokens", 100_000),
                     keep=("messages", 20),
                 )
@@ -332,8 +393,11 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
     Args:
         model: Chat model, or ``init_chat_model`` identifier, that writes
             summaries.
-        maximum_context_tokens: The model's context window. Defaults to the
-            model profile's ``max_input_tokens``, else 128,000.
+        target_budget: The actual agent model's input or context budget.
+        maximum_context_tokens: The agent model's combined context window, as
+            an alternative to ``target_budget``.
+        summary_budget: The summary model's budget. When omitted, a valid
+            ``max_input_tokens`` in the summary model's profile is used.
         token_counter: Counts tokens. Defaults to `LangChainTokenCounter`.
         adapter: Converts LangChain messages. Defaults to `LangChainAdapter`.
 
@@ -352,17 +416,26 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
         model: str | BaseChatModel,
         *,
         trigger: TriggerSpec | None = None,
-        keep: ContextSize = ("messages", 20),
+        keep: ContextSize | None = None,
+        adaptive_keep: bool | None = None,
         policy: PreservationPolicy | None = None,
+        target_budget: ModelBudget | None = None,
         maximum_context_tokens: int | None = None,
         reserved_output_tokens: int = 4_000,
         safety_margin: float = 0.10,
         summarization_overhead_tokens: int = 2_000,
+        summary_budget: ModelBudget | None = None,
+        same_model_budget: bool = False,
         token_counter: TokenCounter | None = None,
+        summary_token_counter: TokenCounter | None = None,
+        strategy: ReductionStrategy | None = None,
+        max_chunk_tokens: int | None = None,
+        max_model_calls: int = 1024,
+        max_concurrency: int = 1,
+        protected_texts: Sequence[str] = (),
         identifier_patterns: Sequence[re.Pattern[str]] | None = None,
         validation_enabled: bool = True,
         summary_prompt: str = DEFAULT_SUMMARY_PROMPT,
-        trim_tokens_to_summarize: int | None = 4_000,
         parsing: ParsingOptions | None = None,
         sink: EventSink | None = None,
         runtime: XAIRuntime | None = None,
@@ -373,22 +446,31 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
             raise ConfigurationError("adapter must be a LangChainAdapter")
         self._adapter = adapter or LangChainAdapter()
         summary_model = LangChainSummaryModel(model)
+        if summary_budget is None and not same_model_budget and summary_model.max_input_tokens:
+            summary_budget = ModelBudget(summary_model.max_input_tokens)
         self._summarizer = ContextSummarizer(
             summary_model,
             trigger=trigger,
             keep=keep,
+            adaptive_keep=adaptive_keep,
             policy=policy,
-            maximum_context_tokens=maximum_context_tokens
-            or summary_model.max_input_tokens
-            or DEFAULT_MAXIMUM_CONTEXT_TOKENS,
+            target_budget=target_budget,
+            maximum_context_tokens=maximum_context_tokens,
             reserved_output_tokens=reserved_output_tokens,
             safety_margin=safety_margin,
             summarization_overhead_tokens=summarization_overhead_tokens,
+            summary_budget=summary_budget,
+            same_model_budget=same_model_budget,
             token_counter=token_counter or LangChainTokenCounter(adapter=self._adapter),
+            summary_token_counter=summary_token_counter,
+            strategy=strategy,
+            max_chunk_tokens=max_chunk_tokens,
+            max_model_calls=max_model_calls,
+            max_concurrency=max_concurrency,
+            protected_texts=protected_texts,
             identifier_patterns=identifier_patterns,
             validation_enabled=validation_enabled,
             summary_prompt=summary_prompt,
-            trim_tokens_to_summarize=trim_tokens_to_summarize,
             parsing=parsing,
             sink=sink,
             runtime=runtime,

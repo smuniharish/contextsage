@@ -7,11 +7,14 @@ import runpy
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from langchain_core.messages import AIMessage
+
+from contextsage import ProtectedSpan
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -92,7 +95,49 @@ def test_live_examples_run_with_scripted_models(
 
     monkeypatch.setattr(shared, "chat_model", chat_model)
     monkeypatch.delenv("CONTEXTSAGE_LLM_API_KEY", raising=False)
+    monkeypatch.setenv("CONTEXTSAGE_LLM_INPUT_BUDGET", "128000")
     runpy.run_path(str(EXAMPLES / f"{name}.py"), run_name="__main__")
     output = capsys.readouterr().out
     for text in expected:
         assert text in output
+
+
+def test_custom_framework_round_trips_changed_metadata() -> None:
+    example = importlib.import_module("custom_framework")
+    adapter = example.ChatDictAdapter()
+    native = {"role": "user", "content": "PIN=007", "contextsage_group": "billing"}
+    original = adapter.to_message(native)
+    assert adapter.from_message(original) is native
+
+    protected = replace(original, protected_spans=(ProtectedSpan(0, 7),))
+    rewritten = adapter.from_message(protected)
+    assert rewritten is not native
+    assert adapter.to_message(rewritten) == protected
+
+
+def test_live_budget_requires_a_valid_explicit_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    shared = importlib.import_module("_shared")
+    monkeypatch.delenv("CONTEXTSAGE_LLM_INPUT_BUDGET", raising=False)
+    with pytest.raises(SystemExit, match="CONTEXTSAGE_LLM_INPUT_BUDGET"):
+        shared.live_budget()
+    monkeypatch.setenv("CONTEXTSAGE_LLM_INPUT_BUDGET", "invalid")
+    with pytest.raises(SystemExit, match="positive input limit"):
+        shared.live_budget()
+
+
+async def test_live_models_close_only_their_own_async_clients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shared = importlib.import_module("_shared")
+    monkeypatch.setenv("CONTEXTSAGE_LLM_API_KEY", "example-key")
+    monkeypatch.setenv("CONTEXTSAGE_LLM_BASE_URL", "https://example.invalid/v1")
+    async with shared.chat_model() as first:
+        first_client = first.http_async_client
+        assert first_client is not None
+        async with shared.chat_model() as second:
+            second_client = second.http_async_client
+            assert second_client is not None
+            assert second_client is not first_client
+        assert second_client.is_closed
+        assert not first_client.is_closed
+    assert first_client.is_closed

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 
 from contextsage import ContextSummarizer, Message, SummarizationEvent
 
@@ -38,6 +38,8 @@ async def summarize(summarizer: ContextSummarizer, history: list[Message]) -> Su
 async def main() -> None:
     async with ContextSummarizer(
         ScriptedModel("Summary of the shipment discussion."),
+        target_budget=DEMO_BUDGET,
+        summary_budget=DEMO_BUDGET,
         trigger=("messages", 5),
         keep=("messages", 2),
     ) as summarizer:
@@ -52,8 +54,12 @@ async def main() -> None:
     names = {first.summary_id: "summary-1", latest.summary_id: "summary-2"}
     print(f"summary-2 is generation {latest.generation}")
     for link in links:
-        source = names.get(str(link.source_id), str(link.source_id))
-        target = names.get(str(link.target_id), str(link.target_id))
+        source_id, target_id = str(link.source_id), str(link.target_id)
+        for value in (source_id, target_id):
+            if value.startswith("contextsage-summary-") and value not in names:
+                names[value] = f"intermediate-{len(names) - 1}"
+        source = names.get(source_id, source_id)
+        target = names.get(target_id, target_id)
         print(f"  {source} -> {target} ({link.relation})")
 
 

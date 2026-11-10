@@ -46,7 +46,7 @@ uv run pytest tests\property
 ## Live tests
 
 Tests that call a real model are marked `live`. Configure
-`CONTEXTSAGE_LLM_API_KEY` and, optionally,
+`CONTEXTSAGE_LLM_API_KEY`, `CONTEXTSAGE_LLM_INPUT_BUDGET` and, optionally,
 `CONTEXTSAGE_LLM_BASE_URL` and `CONTEXTSAGE_LLM_MODEL` before running them:
 
 ```powershell
@@ -61,6 +61,7 @@ configured provider.
 ```powershell
 uv run python examples\verify_examples.py
 uv run python benchmarks\bench_middleware.py --smoke
+uv run python benchmarks\bench_overflow.py --smoke
 ```
 
 The verifier compares each offline example with its recorded output. After

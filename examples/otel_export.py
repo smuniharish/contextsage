@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 from opentelemetry import metrics, trace
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -65,6 +65,8 @@ async def main() -> None:
                 "The payments outage INC-9931 is caused by a saturated connection pool; "
                 "transaction TX-991 failed."
             ),
+            target_budget=DEMO_BUDGET,
+            summary_budget=DEMO_BUDGET,
             trigger=("tokens", 500),
             keep=("messages", 2),
             sink=OpenTelemetryEventSink(),

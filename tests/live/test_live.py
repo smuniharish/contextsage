@@ -2,7 +2,8 @@
 
 Deselected by default; run them with ``pytest -m live``. They need the
 ``CONTEXTSAGE_LLM_*`` environment variables, or a ``.env`` file, described in
-``.env.example``, and are skipped without them.
+``.env.example``. They skip without a provider key and require an explicit
+input budget when a provider is configured.
 """
 
 from __future__ import annotations
@@ -11,11 +12,23 @@ import os
 from typing import TYPE_CHECKING, override
 
 import pytest
+from _shared import chat_model, live_budget
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 
-from contextsage import ContextSummarizer, EventSink, SummarizationEvent
+from contextsage import (
+    ContextSummarizer,
+    EventSink,
+    GroupedReduction,
+    HierarchicalReduction,
+    Message,
+    ModelBudget,
+    ProtectedSpan,
+    SequentialReduction,
+    SummarizationEvent,
+    TokenCounter,
+)
 from contextsage.integrations.langchain import (
     IntelligentSummarizationMiddleware,
     LangChainAdapter,
@@ -24,9 +37,11 @@ from contextsage.integrations.langchain import (
 from tests.support.builders import NO_CODE, heartbeat_log
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
 
-    from langchain_openai import ChatOpenAI
+    from langchain_core.language_models import BaseChatModel
+
+    from contextsage import ReductionStrategy
 
 pytestmark = pytest.mark.live
 
@@ -40,21 +55,19 @@ class Events(EventSink):
         self.events.append(event)
 
 
-@pytest.fixture
-async def model() -> AsyncIterator[ChatOpenAI]:
-    pytest.importorskip("dotenv").load_dotenv()
-    api_key = os.environ.get("CONTEXTSAGE_LLM_API_KEY")
-    if not api_key:
-        pytest.skip("CONTEXTSAGE_LLM_API_KEY is not set")
-    from langchain_openai import ChatOpenAI
+class Characters(TokenCounter):
+    @override
+    async def count(self, messages: Sequence[Message]) -> int:
+        return sum(len(message.content) for message in messages)
 
-    chat = ChatOpenAI(
-        api_key=api_key,
-        base_url=os.environ.get("CONTEXTSAGE_LLM_BASE_URL") or None,
-        model=os.environ.get("CONTEXTSAGE_LLM_MODEL") or "gpt-5-mini",
-    )
-    yield chat
-    await chat.root_async_client.close()
+
+@pytest.fixture
+async def model() -> AsyncIterator[BaseChatModel]:
+    pytest.importorskip("dotenv").load_dotenv()
+    if not os.environ.get("CONTEXTSAGE_LLM_API_KEY"):
+        pytest.skip("CONTEXTSAGE_LLM_API_KEY is not set")
+    async with chat_model() as chat:
+        yield chat
 
 
 def history() -> list[BaseMessage]:
@@ -78,6 +91,8 @@ async def test_a_real_summary_keeps_every_fact(model):
     adapter = LangChainAdapter()
     async with ContextSummarizer(
         LangChainSummaryModel(model),
+        target_budget=live_budget(),
+        same_model_budget=True,
         trigger=("messages", 6),
         keep=("messages", 1),
         parsing=NO_CODE,
@@ -107,6 +122,8 @@ async def test_a_real_agent_answers_from_the_compacted_context(model):
     sink = Events()
     middleware = IntelligentSummarizationMiddleware(
         model,
+        target_budget=live_budget(),
+        same_model_budget=True,
         trigger=("tokens", 1_500),
         keep=("messages", 6),
         parsing=NO_CODE,
@@ -118,11 +135,57 @@ async def test_a_real_agent_answers_from_the_compacted_context(model):
         system_prompt="Use the settlement_log tool to investigate orders.",
         middleware=[middleware],
     )
-    result = await agent.ainvoke(
-        {"messages": [HumanMessage("Why did settlement of ORD-4410 fail?")]}
-    )
-    await middleware.aclose()
+    try:
+        result = await agent.ainvoke(
+            {"messages": [HumanMessage("Why did settlement of ORD-4410 fail?")]}
+        )
+    finally:
+        await middleware.aclose()
     assert result["messages"][-1].text
     assert sink.events
-    assert all(event.validation_status != "failed_unrecovered" for event in sink.events)
+    assert all(event.validation_status in {"passed", "failed_recovered"} for event in sink.events)
     assert any(event.compacted_units for event in sink.events)
+
+
+@pytest.mark.parametrize(
+    "strategy",
+    [SequentialReduction(), HierarchicalReduction(), GroupedReduction()],
+    ids=["sequential", "hierarchical", "grouped"],
+)
+async def test_real_model_reduces_overflow_with_each_strategy(model, strategy: ReductionStrategy):
+    protected = "PIN=007"
+    messages = [
+        Message(
+            "user",
+            (f"{protected} " if index == 0 else "") + f"{group} " + "detail " * 35,
+            id=f"source-{index}",
+            group_id=group,
+            protected_spans=(ProtectedSpan(0, len(protected)),) if index == 0 else (),
+        )
+        for index, group in enumerate(("A", "B", "A", "B", "A", "B"))
+    ]
+    target, summary = ModelBudget(750), ModelBudget(900)
+    async with ContextSummarizer(
+        LangChainSummaryModel(model),
+        target_budget=target,
+        summary_budget=summary,
+        token_counter=Characters(),
+        strategy=strategy,
+        summary_prompt=(
+            "Summarize in one sentence of at most 18 words. "
+            "Keep PIN=007 exactly when present.\n{messages}"
+        ),
+        parsing=NO_CODE,
+        validation_enabled=False,
+        max_model_calls=24,
+        max_concurrency=2,
+    ) as engine:
+        result = await engine.summarize(messages, thread_id="live-native-overflow")
+    assert result is not None
+    assert result.event.strategy == strategy.name
+    assert result.event.model_calls > 0
+    assert result.event.output_tokens <= target.available_tokens
+    assert result.event.max_request_tokens <= summary.available_tokens
+    assert any(protected in message.content for message in result.messages)
+    if isinstance(strategy, SequentialReduction):
+        assert result.messages[-1] is messages[-1]

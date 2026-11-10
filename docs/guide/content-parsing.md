@@ -14,9 +14,10 @@ Configure it with `ParsingOptions`:
 from contextsage import ContextSummarizer, ParsingOptions
 
 
-async def prepare_summarizer(model):
+async def prepare_summarizer(model, target_budget):
     async with ContextSummarizer(
         model,
+        target_budget=target_budget,
         parsing=ParsingOptions(max_concurrency=16),
     ) as summarizer:
         await summarizer.prepare()

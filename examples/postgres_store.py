@@ -30,7 +30,7 @@ from contextlib import asynccontextmanager
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 from agxai import Execution, ProvenanceLink, ProvenanceStore, StoreFilter
 from agxai.core import XAIEvent
 
@@ -337,6 +337,8 @@ async def summarize_conversation(dsn: str) -> str:
     try:
         async with ContextSummarizer(
             ScriptedModel("Summary of the claim discussion."),
+            target_budget=DEMO_BUDGET,
+            summary_budget=DEMO_BUDGET,
             trigger=("messages", 5),
             keep=("messages", 2),
             runtime=runtime,
@@ -365,7 +367,9 @@ async def audit(dsn: str, summary_id: str) -> None:
     await store.open(create_schema=False)
     runtime = create_agxai_runtime(application_id="claims", tenant_id="acme", store=store)
     try:
-        async with ContextSummarizer(ScriptedModel("unused"), runtime=runtime) as summarizer:
+        async with ContextSummarizer(
+            ScriptedModel("unused"), target_budget=DEMO_BUDGET, runtime=runtime
+        ) as summarizer:
             links = await summarizer.lineage(summary_id, thread_id=THREAD)
             print(f"lineage read back from PostgreSQL: {len(links)} links")
             for link in links:

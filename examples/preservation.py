@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 
 from contextsage import ContextSummarizer, Message, ToolCall
 
@@ -32,6 +32,8 @@ HISTORY = [
 async def main() -> None:
     async with ContextSummarizer(
         ScriptedModel("The user asked about refunds and an order."),
+        target_budget=DEMO_BUDGET,
+        summary_budget=DEMO_BUDGET,
         trigger=("messages", 8),
         keep=("messages", 2),
     ) as summarizer:

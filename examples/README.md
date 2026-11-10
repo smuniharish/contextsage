@@ -21,13 +21,14 @@ PostgreSQL driver, Prometheus client, and SQL parser used by these scripts.
 | Example | What it shows |
 | --- | --- |
 | [`quickstart.py`](quickstart.py) | The framework-neutral `ContextSummarizer` on plain message objects. |
+| [`reduction_strategies.py`](reduction_strategies.py) | Sequential, hierarchical and grouped overflow reduction with exact protected text. |
 | [`langchain_agent.py`](langchain_agent.py) | The LangChain middleware inside a `create_agent` loop. |
 | [`custom_framework.py`](custom_framework.py) | An OpenAI-style message adapter and lineage across summary generations. |
 | [`downstream_customization.py`](downstream_customization.py) | Custom `Tokenizer`, `ExecutionBackend`, parsefabric sink, agxai store, capture policy, and observability provider. |
 | [`large_tool_output.py`](large_tool_output.py) | Compacting a large mixed tool result while retaining distinct errors and identifiers. |
 | [`preservation.py`](preservation.py) | Restating corrections, instructions, identifiers, and conflicting evidence. |
 | [`policies.py`](policies.py) | Built-in and custom preservation policies. |
-| [`recovery.py`](recovery.py) | Trimming safely when the summary model fails. |
+| [`recovery.py`](recovery.py) | Reporting model failure while retaining the caller's original history. |
 | [`custom_parsing.py`](custom_parsing.py) | Routing SQL content to a custom parsefabric parser. |
 | [`provenance.py`](provenance.py) | Tracing summaries back to the original messages. |
 | [`observability.py`](observability.py) | Custom events, structured logging, and in-memory OpenTelemetry metrics. |
@@ -129,6 +130,12 @@ Copy the repository's `.env.example` to `.env`, or set:
 | `CONTEXTSAGE_LLM_API_KEY` | API key; required. |
 | `CONTEXTSAGE_LLM_BASE_URL` | Base URL ending in `/v1`; defaults to OpenAI. |
 | `CONTEXTSAGE_LLM_MODEL` | Model name; defaults to `gpt-5-mini`. |
+| `CONTEXTSAGE_LLM_INPUT_BUDGET` | Actual selected-model input limit; required. The scripts reserve a 10% buffer. |
+
+These live examples use the same model for agent and summary calls and opt into
+`same_model_budget=True`. Their default token counter is approximate; use a
+model-specific counter and account for provider framing and tool schemas in
+production. The offline scripts use illustrative budgets for scripted models.
 
 For example:
 

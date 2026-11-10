@@ -4,11 +4,17 @@
 
 - Choose a summary model with an asynchronous client and configure its
   connection timeout and retry behavior in the provider adapter.
-- Set `maximum_context_tokens`, `reserved_output_tokens` and
-  `summarization_overhead_tokens` to the actual model and prompt budget.
+- Configure separate target and summary `ModelBudget` values for the actual
+  models, including output reservation where applicable, provider framing,
+  tool schemas and a safety margin.
+- Supply model-specific target and summary token counters. The defaults are
+  approximate and cannot guarantee a provider's actual token accounting.
 - Choose a trigger that leaves room for the summary request and the agent's
   next response.
-- Retain enough recent messages in `keep` for the active tool exchange.
+- Choose whether `keep` is a hard limit or can shrink with `adaptive_keep`.
+  Preserve enough recent context for the active tool exchange.
+- Choose sequential, hierarchical or grouped reduction and bound model calls
+  and concurrency for your latency, cost and rate limits.
 - Add `identifier_patterns` for domain identifiers that must be recognized.
 - Exercise the chosen `PreservationPolicy` against representative histories.
 
@@ -30,10 +36,11 @@
 
 - Export `SummarizationEvent` through an `EventSink`; use the
   `OpenTelemetryEventSink` or implement a sink for your metrics system.
-- Alert on `trimmed_fallback` when the summary model is failing and
-  `failed_unrecovered` when tool-call structure needs investigation.
+- Monitor `ReductionError`, model/provider failures and cancellations in the
+  application; failed reductions do not emit a successful summary event.
 - Track compression ratio, latency, preserved fact counts and
-  `failed_recovered` rates without using message content as metric labels.
+  `failed_recovered` rates, plus model calls, passes and maximum request
+  tokens, without using message content as metric labels.
 - Route warnings and errors from the `contextsage` logger to the application
   log pipeline.
 
@@ -44,6 +51,9 @@
 - Keep message content and credentials out of custom events and logs.
 - Test realistic tool output, IDs, corrections, conflicts and model failures
   using scripted models before enabling live provider calls.
+- Design an explicit response for exact requirements that cannot fit. Never
+  assume summaries prove semantic equivalence or provide confidentiality
+  from the configured summary provider.
 
 See [configuration](../guide/configuration.md),
 [observability](../guide/observability.md) and

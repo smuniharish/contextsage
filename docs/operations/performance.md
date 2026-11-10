@@ -8,6 +8,8 @@ measures local processing without provider latency:
 ```powershell
 uv run python benchmarks\bench_middleware.py
 uv run python benchmarks\bench_middleware.py --smoke
+uv run python benchmarks\bench_overflow.py
+uv run python benchmarks\bench_overflow.py --smoke
 ```
 
 The smoke mode verifies each case without making a real model call. Run the
@@ -25,6 +27,9 @@ service-level guarantee.
   event loop.
 - **Model and persistence calls:** summary generation and agxai provenance
   writes are awaited and depend on your configured providers and storage.
+  Sequential reduction may use fewer calls but is serial; hierarchical
+  reduction can run bounded concurrent calls; grouped workloads depend on
+  explicit groups and prior context.
 - **Event delivery:** custom event sinks run asynchronously; buffer or
   enqueue network exports if they must not add provider latency.
 
@@ -32,7 +37,10 @@ service-level guarantee.
 
 - Use `ParsingOptions(code_detector=None)` when code recognition is not
   needed.
-- Adjust `max_concurrency` for the parser mix and available resources.
+- Adjust `ParsingOptions.max_concurrency` for parsing and the engine's
+  `max_concurrency` for summary calls.
+- Set `max_model_calls` and `max_chunk_tokens` according to provider quotas,
+  workload size and acceptable latency.
 - Tune the trigger to avoid repeatedly analyzing the full history too early.
 - Prefer a model-specific `TokenCounter` when approximate counts are
   insufficient.
@@ -40,4 +48,6 @@ service-level guarantee.
   context.
 
 `SummarizationEvent` reports input, prepared and output token counts,
-compression ratio and latency for production measurements.
+compression ratio, latency, strategy, calls, passes and maximum request size
+for production measurements. The overflow benchmark checks budget invariants
+on synthetic text; it is not a prediction of provider cost or quality.

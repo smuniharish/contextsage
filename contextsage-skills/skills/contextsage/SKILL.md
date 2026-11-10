@@ -3,8 +3,10 @@ name: contextsage
 description: >-
   Use this skill when integrating, configuring, testing, or debugging the
   ContextSage Python package in an AI agent: long histories, large tool
-  results, lost facts, summary-model failures, async framework adapters,
-  LangChain integration, summary events, or provenance. Use contextsage-extend
+  results, oversized context, model budgets, sequential or hierarchical
+  reduction, grouped tasks, exact protected text, lost facts, summary-model
+  failures, async framework adapters, LangChain integration, events, or
+  provenance. Use contextsage-extend
   when implementing a custom framework adapter, parser, event sink, token
   counter, preservation policy, or downstream agxai/parsefabric component.
   Do not use it to build retrieval or long-term memory, or to summarize
@@ -38,6 +40,8 @@ Use this skill when an agent needs a smaller live conversation history
 without losing important context:
 
 - Tool output contains large logs, JSON, tables, code or stack traces.
+- A prepared history exceeds the target model's budget and needs bounded
+  sequential, hierarchical or explicitly grouped reduction.
 - Summaries lose identifiers, user corrections, instructions or conflicting
   values.
 - A framework needs an async adapter or LangChain summarization integration.
@@ -56,12 +60,17 @@ summarizer or a replacement for the agent framework.
      `contextsage.integrations.langchain`.
    - Use `contextsage-extend` to implement a custom adapter or dependency
      component.
-3. Configure the summary model, trigger, retained window and actual context
-   budget. Implement `parsefabric.LanguageModel` or use the optional
-   `LangChainSummaryModel`.
-4. Preserve lineage in framework messages or checkpoint metadata. Pass the
+3. Configure the actual target and summary `ModelBudget` values, including
+   provider overhead and suitable model-specific token counters. Explicitly
+   opt into `same_model_budget=True` only for a shared budget. Implement
+   `parsefabric.LanguageModel` or use the optional `LangChainSummaryModel`.
+4. Choose the reduction strategy and bounds. Sequential is the default;
+   hierarchical and caller-assigned grouped reduction are opt-in. Mark exact
+   requirements with `ProtectedSpan` or `protected_texts`.
+5. Preserve lineage, group IDs and protected spans in framework messages or
+   checkpoint metadata. Pass the
    same `thread_id` to `summarize` and `lineage`.
-5. Add a scripted-model test for the representative history and failure
+6. Add a scripted-model test for the representative history and failure
    cases. Run the focused tests and relevant package checks.
 
 ## Core usage
@@ -86,7 +95,12 @@ content-free `SummarizationEvent`.
 | Need | Use |
 | --- | --- |
 | Trigger | `("tokens", n)`, `("messages", n)`, a conjunction mapping, or a list of alternatives |
-| Keep recent context | `keep=("messages", n)`, token count, or context-window fraction |
+| Model budgets | Separate `target_budget` and `summary_budget` using `ModelBudget` |
+| Overflow strategy | `SequentialReduction`, `HierarchicalReduction`, or `GroupedReduction` |
+| Bound model work | `max_model_calls`, `max_concurrency`, and optionally `max_chunk_tokens` |
+| Keep recent context | `keep=("messages", n)`, token count, or context-window fraction; explicit keep is hard unless adaptive |
+| Protect exact text | `ProtectedSpan` or `protected_texts`, including across lineage |
+| Group by task or source | `Message.group_id` or `GroupingPolicy`; grouped ordering is explicit |
 | Preserve domain identifiers | Extend `DEFAULT_IDENTIFIER_PATTERNS` with compiled regexes |
 | Change content parsing | `ParsingOptions` and parsefabric extension points |
 | Change preservation behavior | A built-in policy or `PreservationPolicy` ABC |
@@ -96,8 +110,8 @@ content-free `SummarizationEvent`.
 
 Use `ContextSummarizer.prepare()` during startup when parsing resources must
 be validated before traffic. Keep cancellation propagation intact. List
-framework control-flow exception types in `propagate_errors`; ordinary model
-failures use the bounded trimming fallback.
+framework control-flow exception types in `propagate_errors`; ordinary model failures and unsatisfiable constraints
+raise `ReductionError` instead of silently trimming the history.
 
 ## LangChain integration
 
@@ -123,6 +137,9 @@ that is not shown in the current examples:
 - Keep `validation_enabled=True` unless a separately tested validation layer
   replaces it.
 - Do not log message content or use conversation IDs as metric labels.
+- Summary providers see submitted chunks; exact protection is not redaction.
+- Fit is relative to the configured counters and overhead; summaries do not
+  guarantee semantic equivalence, and required text may exceed the budget.
 - Store lineage metadata with checkpointed messages so later summaries can
   continue the ancestry chain.
 - For a custom component, follow the `contextsage-extend` skill and subclass
@@ -132,6 +149,8 @@ that is not shown in the current examples:
 
 - Test a history below and above the configured trigger.
 - Assert important IDs and corrections remain in the returned history.
+- Verify target and complete summary-request budgets, exact protection,
+  grouping and safe failure when constraints cannot be met.
 - Test summary-model failure and framework control-flow exceptions.
 - Verify `SummarizationEvent` statuses and provenance queries.
 - Run the repository's targeted tests, examples and type checks for the

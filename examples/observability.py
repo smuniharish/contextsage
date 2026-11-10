@@ -21,7 +21,7 @@ import json
 import logging
 from typing import override
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
@@ -93,6 +93,8 @@ async def main() -> None:
 
     async with ContextSummarizer(
         ScriptedModel("Discussed the invoice."),
+        target_budget=DEMO_BUDGET,
+        summary_budget=DEMO_BUDGET,
         trigger=("messages", 6),
         keep=("messages", 2),
         sink=sink,

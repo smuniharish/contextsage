@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
     from contextsage._pipeline.budget import Window
     from contextsage.contracts import TokenCounter
-    from contextsage.messages import Message, Role
+    from contextsage.messages import Message
 
 
 async def fitting_suffix(messages: Sequence[Message], budget: int, counter: TokenCounter) -> int:
@@ -66,28 +66,3 @@ async def cutoff(messages: Sequence[Message], keep: Window, counter: TokenCounte
     if index >= len(messages):
         index = len(messages) - 1
     return safe_cutoff(messages, index)
-
-
-async def trailing_window(
-    messages: Sequence[Message],
-    keep: Window,
-    counter: TokenCounter,
-    *,
-    start_on: frozenset[Role],
-) -> list[Message]:
-    """Return a leading system message plus the most recent ``keep`` window.
-
-    The window starts on the first message whose role is in ``start_on``, so
-    it never opens with an orphaned tool result.
-    """
-    system = list(messages[:1]) if messages and messages[0].role == "system" else []
-    rest = messages[len(system) :]
-    kind, count = keep
-    if kind == "messages":
-        start = max(len(rest) - count, 0)
-    else:
-        budget = count - (await counter.count(system) if system else 0)
-        start = await fitting_suffix(rest, budget, counter)
-    while start < len(rest) and rest[start].role not in start_on:
-        start += 1
-    return [*system, *rest[start:]]

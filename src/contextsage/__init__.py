@@ -2,7 +2,7 @@
 
 ContextSage parses heterogeneous agent context with parsefabric, keeps what
 matters, compacts what is repetitive, has a language model write the summary,
-verifies that nothing important was lost, and records provenance with agxai.
+checks selected facts and tool relationships, and records provenance with agxai.
 It is framework-agnostic: use `ContextSummarizer` directly, adapt any
 framework with a `FrameworkAdapter`, or use an integration such as
 ``contextsage.integrations.langchain``.
@@ -24,12 +24,25 @@ from contextsage.contracts import (
     TokenCounter,
 )
 from contextsage.engine import ContextSummarizer, SummarizationResult
-from contextsage.errors import ConfigurationError, ContextSageError
+from contextsage.errors import ConfigurationError, ContextSageError, ReductionError
 from contextsage.events import RecoveryStatus, SummarizationEvent, ValidationStatus
-from contextsage.messages import Fact, Message, Role, SummaryLineage, ToolCall
+from contextsage.messages import Fact, Message, ProtectedSpan, Role, SummaryLineage, ToolCall
 from contextsage.parsing import ParsingOptions, default_patterns
 from contextsage.policies import BalancedPolicy, MaximumCompressionPolicy, MaximumPreservationPolicy
 from contextsage.provenance import create_agxai_runtime
+from contextsage.reduction import (
+    GroupAssignment,
+    GroupedReduction,
+    GroupingPolicy,
+    HierarchicalReduction,
+    MessageGrouping,
+    ModelBudget,
+    ReductionChunk,
+    ReductionPlan,
+    ReductionStrategy,
+    SequentialReduction,
+    SourceRange,
+)
 from contextsage.sinks import CompositeEventSink, LoggingEventSink, OpenTelemetryEventSink
 from contextsage.tokens import TokenizerTokenCounter
 
@@ -52,17 +65,30 @@ __all__ = [
     "EventSink",
     "Fact",
     "FrameworkAdapter",
+    "GroupAssignment",
+    "GroupedReduction",
+    "GroupingPolicy",
+    "HierarchicalReduction",
     "JSONCompaction",
     "LoggingEventSink",
     "MaximumCompressionPolicy",
     "MaximumPreservationPolicy",
     "Message",
+    "MessageGrouping",
+    "ModelBudget",
     "OpenTelemetryEventSink",
     "ParsingOptions",
     "PreservationPolicy",
     "PreservationThresholds",
+    "ProtectedSpan",
     "RecoveryStatus",
+    "ReductionChunk",
+    "ReductionError",
+    "ReductionPlan",
+    "ReductionStrategy",
     "Role",
+    "SequentialReduction",
+    "SourceRange",
     "SummarizationEvent",
     "SummarizationResult",
     "SummaryLineage",

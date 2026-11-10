@@ -23,8 +23,8 @@ ContextSummarizer
   | count and trigger
   | parse, analyze, preserve
   | compact structured content
-  | summarize older messages
-  | validate and recover
+  | reduce bounded chunks with selected strategy
+  | validate exact text, facts, tools and target budget
   +----> agxai provenance store
   +----> EventSink
        |
@@ -40,11 +40,13 @@ Framework messages
 | Component | Responsibility |
 | --- | --- |
 | `ContextSummarizer` | Coordinates asynchronous budget checks, analysis, model calls, validation, recovery, provenance and events |
-| `Message` | Neutral message with role, text, tool relationships, optional native message and summary lineage |
+| `Message` | Neutral message with text, tool relationships, grouping, exact spans, native message and lineage |
 | `FrameworkAdapter` | Converts native messages to and from the neutral model |
 | parsefabric | Parses mixed content, routes custom parsers, runs analysis away from the event loop, and supplies model/tokenizer ABCs |
 | `PreservationPolicy` | Sets importance thresholds and JSON compaction level |
 | `TokenCounter` | Counts the full history for the selected model |
+| `ReductionStrategy` | Plans sequential, hierarchical or explicitly grouped chunk reduction |
+| `GroupingPolicy` | Assigns source ranges to caller-defined groups |
 | agxai runtime | Stores provenance and routes registered capabilities |
 | `EventSink` | Receives content-free `SummarizationEvent` records |
 
@@ -57,8 +59,9 @@ Framework messages
 - **Deterministic analysis:** parsing, scoring, compaction and validation are
   deterministic for the same history and configuration; only summary text is
   generated.
-- **Bounded preservation:** structural facts and tool relationships are
-  checked before the rewritten history is returned.
+- **Bounded reduction:** rendered summary requests and the rewritten history
+  are checked against separate model budgets. Selected facts, explicit exact
+  text and tool relationships are checked; semantics are not guaranteed.
 - **Content-free events:** summary telemetry reports counts and statuses,
   not message content or credentials.
 - **Explicit extension points:** project and dependency customization uses

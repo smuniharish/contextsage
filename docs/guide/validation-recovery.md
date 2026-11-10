@@ -1,44 +1,47 @@
 # Validation and recovery
 
-After the summary model returns, ContextSage checks that facts selected for
-preservation still appear in the rewritten history and that tool results
-remain paired with their calls.
+ContextSage checks that selected facts and exact protected text remain in a
+rewritten history, that tool results remain paired with their calls, and that
+the result fits the target budget.
 
 <figure class="diagram" markdown="span">
-  ![Validation checks required facts and tool-call relationships; missing facts are restated, while model failures use a safe trimming fallback.](../assets/diagrams/validation-recovery.png){ width="720" }
-  <figcaption>Validation and recovery outcomes are reported in the event.</figcaption>
+  ![Validation restores missing facts, verifies exact text and tool relationships, and raises on unsafe reduction or model failure.](../assets/diagrams/validation-recovery.png){ width="720" }
+  <figcaption>Unsafe results fail explicitly rather than silently dropping context.</figcaption>
 </figure>
 
-## Fact validation
+## Fact and exact-text validation
 
-Facts include user corrections and instructions, identifiers in important
-content, and both sides of detected contradictions. Matching is performed
-against the output messages. If a fact is missing, ContextSage appends its
-statement to the summary and reports `failed_recovered` with
-`restated_facts`. The lineage travels with the summary so later generations
-retain the same requirements.
+Automatically selected facts include user corrections and instructions,
+identifiers in important content, and detected contradictions. If a
+selected fact is missing, ContextSage can restate it and report
+`failed_recovered` with `restated_facts`. Lineage carries requirements into
+later generations.
 
-Set `validation_enabled=False` only when your application has another
-validation step or has measured that the check is unnecessary. The
-`SummarizationEvent` reports `disabled` in that case.
+Use `ProtectedSpan` or `protected_texts` for strings that must remain exactly
+as supplied. Exact matching is case- and whitespace-sensitive. Set
+`validation_enabled=False` only when your application has another automatic
+fact-validation step; target and summary budgets, tool relationships and
+explicit exact-text checks remain enforced.
 
-## Summary-model failure
+These checks do not prove semantic equivalence, detect every important fact,
+or guarantee that a model has maintained relationships between statements.
+Validate task-specific meaning separately.
 
-Exceptions from `LanguageModel.complete` trigger a bounded fallback: the
-engine keeps the configured recent window, avoids starting at an orphaned
-tool result, and adds a notice with the latest user request and required facts
-that were outside the window. The event reports `trimmed_fallback`.
+## Failures and impossible constraints
 
-If a framework exception signals control flow rather than a model failure,
-pass its type in `propagate_errors`. Cancellation always propagates.
+Model failures, unsafe tool histories, insufficient budget, exhausted call
+limits and inability to preserve required text raise `ReductionError`.
+The original history remains with the caller; do not send an oversized
+original to the target model without a deliberate alternative. The application
+can retry, use a different approved model or budget, or report the failure.
+It must not assume a failed call emitted a successful summarization event.
 
-## Observe outcomes
+Framework control-flow exception types in `propagate_errors` and cancellation
+propagate unchanged. See the [recovery example](../../examples/recovery.py).
 
-`SummarizationEvent.validation_status` can be `passed`,
-`failed_recovered`, `failed_unrecovered`, `skipped`, or `disabled`.
-`recovery_status` describes whether facts were restored or trimming was
-used. An unmatched tool result is logged because adding facts cannot repair
-its missing tool call.
+## Observe successful outcomes
 
-See the [recovery example](../../examples/recovery.py) and the
-[event reference](../reference/index.md#configuration-and-events).
+`SummarizationEvent.validation_status` is `passed`, `failed_recovered`, or
+`disabled`. `recovery_status` is `none_needed` or `restated_facts`. Track
+reduction failures separately in the application and monitor successful
+events with [observability](observability.md).

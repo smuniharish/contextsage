@@ -35,6 +35,7 @@ def stamp(
     generation: int,
     source_summary_ids: tuple[str, ...],
     facts: Sequence[Fact],
+    protected_texts: Sequence[str] = (),
 ) -> Message:
     """Return ``message`` with its ID and lineage set.
 
@@ -46,6 +47,7 @@ def stamp(
         facts: The facts the rewritten history had to keep. Later
             summarizations require them again, after the messages they came
             from are gone.
+        protected_texts: Exact text that later summaries must retain.
 
     Returns:
         A copy of the message.
@@ -60,6 +62,7 @@ def stamp(
             generation=generation,
             source_summary_ids=source_summary_ids,
             facts=tuple(facts),
+            protected_texts=tuple(protected_texts),
         ),
     )
 
@@ -77,25 +80,3 @@ def carried_facts(messages: Sequence[Message]) -> tuple[Fact, ...]:
         for fact in message.lineage.facts
         if is_stated(fact, canonical(fact.statement))
     )
-
-
-def replaced_summaries(
-    history: Sequence[Message], kept_ids: set[str]
-) -> tuple[int, tuple[str, ...]]:
-    """Return the next generation and the summaries being replaced.
-
-    Args:
-        history: The history before rewriting.
-        kept_ids: IDs of messages that survive the rewrite.
-
-    Returns:
-        The generation of a summary replacing the removed summaries, and their
-        IDs.
-    """
-    replaced = [
-        message.lineage
-        for message in history
-        if message.lineage is not None and message.id not in kept_ids
-    ]
-    generation = max((lineage.generation for lineage in replaced), default=0) + 1
-    return generation, tuple(lineage.summary_id for lineage in replaced if lineage.summary_id)

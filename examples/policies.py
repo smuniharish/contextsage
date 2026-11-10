@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 
 from contextsage import (
     BalancedPolicy,
@@ -25,6 +25,7 @@ from contextsage import (
     Message,
     PreservationPolicy,
     PreservationThresholds,
+    ToolCall,
 )
 
 
@@ -51,6 +52,7 @@ INVENTORY = {
 }
 HISTORY = [
     Message("user", "Summarize the warehouse inventory."),
+    Message("assistant", "", tool_calls=(ToolCall("call-1", "inventory"),)),
     Message("tool", json.dumps(INVENTORY, indent=2), tool_call_id="call-1"),
 ]
 
@@ -65,6 +67,8 @@ async def main() -> None:
     for policy in policies:
         async with ContextSummarizer(
             ScriptedModel("unused"),
+            target_budget=DEMO_BUDGET,
+            summary_budget=DEMO_BUDGET,
             trigger=("tokens", 200),
             keep=("messages", 20),
             policy=policy,

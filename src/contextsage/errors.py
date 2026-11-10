@@ -1,14 +1,13 @@
 """Errors raised by ContextSage.
 
-Model errors, unparseable content and provenance-store failures are handled
-internally and reported through `contextsage.SummarizationEvent`.
 `ConfigurationError` reports invalid configuration or unavailable resources;
-`ContextSageError` reports engine lifecycle errors.
+`ReductionError` reports reduction failures without silently discarding data.
+Provenance-store failures are reported through logging.
 """
 
 from __future__ import annotations
 
-__all__ = ["ConfigurationError", "ContextSageError"]
+__all__ = ["ConfigurationError", "ContextSageError", "ReductionError"]
 
 
 class ContextSageError(Exception):
@@ -21,3 +20,7 @@ class ConfigurationError(ContextSageError, ValueError):
     Raised by `contextsage.ContextSummarizer` or an integration for invalid
     arguments, and when parsing resources cannot be loaded during preparation.
     """
+
+
+class ReductionError(ContextSageError):
+    """Context reduction could not safely satisfy its configured constraints."""

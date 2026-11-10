@@ -7,33 +7,22 @@ from typing import Literal
 
 __all__ = ["RecoveryStatus", "SummarizationEvent", "ValidationStatus"]
 
-type ValidationStatus = Literal[
-    "passed", "failed_recovered", "failed_unrecovered", "skipped", "disabled"
-]
+type ValidationStatus = Literal["passed", "failed_recovered", "disabled"]
 """Outcome of checking the rewritten history.
 
 - ``passed``: every must-preserve fact survived and every tool result still
   follows its tool call. Compaction alone always passes, because it never
   removes must-preserve content.
 - ``failed_recovered``: facts were missing and ContextSage restated them.
-- ``failed_unrecovered``: a tool result lost its tool call, which restating
-  facts cannot repair; ContextSage logs a warning.
-- ``skipped``: there was no summary to check because the summary model failed.
 - ``disabled``: validation is turned off (``validation_enabled=False``).
+  Budget, tool-structure and explicit exact-text checks remain enabled.
 """
 
-type RecoveryStatus = Literal[
-    "none_needed", "restated_facts", "trimmed_fallback", "none_applicable"
-]
-"""What ContextSage did after validation or a summary-model failure.
+type RecoveryStatus = Literal["none_needed", "restated_facts"]
+"""What ContextSage did after successful validation.
 
 - ``none_needed``: nothing was missing, or validation is disabled.
 - ``restated_facts``: missing facts were added verbatim to the summary message.
-- ``trimmed_fallback``: the summary model failed, so the history was trimmed to
-  the ``keep`` window, with a notice restating the latest user request and
-  the facts the window lost.
-- ``none_applicable``: a tool result lost its tool call, but no facts were
-  missing, so there was nothing to restate.
 """
 
 
@@ -74,6 +63,13 @@ class SummarizationEvent:
         recovery_status: See `RecoveryStatus`.
         policy: Name of the preservation policy in effect.
         latency_ms: Wall-clock time spent summarizing, in milliseconds.
+        strategy: Reduction strategy name.
+        model_calls: Summary-model calls made during this reduction.
+        reduction_passes: Strategy planning passes.
+        source_chunks: Initial source chunks considered by the strategy.
+        max_request_tokens: Largest complete summary request, as counted by
+            the configured summary counter.
+        early_stopped: Whether original rewritable messages remain untouched.
     """
 
     summary_id: str | None
@@ -96,6 +92,12 @@ class SummarizationEvent:
     recovery_status: RecoveryStatus
     policy: str
     latency_ms: float
+    strategy: str = "SequentialReduction"
+    model_calls: int = 0
+    reduction_passes: int = 0
+    source_chunks: int = 0
+    max_request_tokens: int = 0
+    early_stopped: bool = False
 
     def as_dict(self) -> dict[str, object]:
         """Return the event as a JSON-compatible dictionary.

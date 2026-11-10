@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from _shared import ScriptedModel, show_history
+from _shared import DEMO_BUDGET, ScriptedModel, show_history
 
 from contextsage import ContextSummarizer, Message, ToolCall
 
@@ -45,7 +45,11 @@ async def main() -> None:
         "saturated connection pool."
     )
     async with ContextSummarizer(
-        model, trigger=("tokens", 2_000), keep=("messages", 2)
+        model,
+        target_budget=DEMO_BUDGET,
+        summary_budget=DEMO_BUDGET,
+        trigger=("tokens", 2_000),
+        keep=("messages", 2),
     ) as summarizer:
         result = await summarizer.summarize(HISTORY, thread_id="incident-9931")
     if result is None:

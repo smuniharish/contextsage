@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 
-from _shared import EventCollector, chat_model
+from _shared import EventCollector, chat_model, live_budget
 from deepagents import HarnessProfile, create_deep_agent, register_harness_profile
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
@@ -41,7 +41,12 @@ async def main() -> None:
     async with chat_model() as model:
         sink = EventCollector()
         middleware = IntelligentSummarizationMiddleware(
-            model, trigger=("tokens", 2_000), keep=("messages", 6), sink=sink
+            model,
+            target_budget=live_budget(),
+            same_model_budget=True,
+            trigger=("tokens", 2_000),
+            keep=("messages", 6),
+            sink=sink,
         )
         agent = create_deep_agent(
             model=model,

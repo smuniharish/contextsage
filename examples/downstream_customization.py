@@ -23,7 +23,7 @@ import asyncio
 from collections import Counter
 from typing import TYPE_CHECKING, Any, override
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 from agxai import (
     CapturePolicy,
     DefaultCapturePolicy,
@@ -159,6 +159,8 @@ async def main() -> None:
     try:
         async with ContextSummarizer(
             ScriptedModel("ORD-3101 is waiting for a carrier slot."),
+            target_budget=DEMO_BUDGET,
+            summary_budget=DEMO_BUDGET,
             trigger=("messages", 5),
             keep=("messages", 2),
             token_counter=TokenizerTokenCounter(WordTokenizer(), tokens_per_message=1),

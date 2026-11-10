@@ -4,7 +4,7 @@ description: >-
   Use this skill when extending ContextSage with a custom agent
   FrameworkAdapter, parsefabric LanguageModel, Tokenizer, parser, JSON codec,
   execution backend, or lifecycle sink; a ContextSage TokenCounter,
-  PreservationPolicy, or EventSink; or an agxai ProvenanceStore, provider,
+  PreservationPolicy, GroupingPolicy, ReductionStrategy, or EventSink; or an agxai ProvenanceStore, provider,
   plugin, or capture policy. Also use it to test or debug one of those
   components. Use contextsage for normal integration and configuration. Do
   not use it to build an agent framework, retrieval system, or memory API.
@@ -33,6 +33,8 @@ need; do not add a parallel extension interface.
 | Change content recognition | parsefabric `Pattern`, `Parser`, `JSONCodec`, `CodeDetector` and `ParsingOptions` |
 | Change parsing execution or lifecycle telemetry | parsefabric `ExecutionBackend` or `ObservabilitySink` in `ParsingOptions` |
 | Change importance and JSON compaction | ContextSage `PreservationPolicy` |
+| Assign task or source groups | ContextSage `GroupingPolicy` with `GroupedReduction` |
+| Plan custom bounded reduction | ContextSage `ReductionStrategy` and `ReductionPlan` |
 | Export summary events | ContextSage `EventSink` |
 | Persist summary lineage | agxai `ProvenanceStore`, registered through `create_agxai_runtime` |
 | Change other agxai capabilities | `ObservabilityProvider`, `AttributionEngine`, `ExplanationEngine`, `PolicyProvider`, `CapturePolicy`, `XAIPlugin`, or custom state capture |
@@ -50,7 +52,9 @@ demonstrates implementations.
 2. Implement only the selected boundary. Keep async methods async, propagate
    cancellation, and let validation failures surface at configuration time.
 3. For a `FrameworkAdapter`, preserve native messages when unchanged and
-   store summary `lineage` in framework metadata or checkpoint state.
+   round-trip summary `lineage`, group IDs and protected spans through
+   framework metadata or checkpoint state. Metadata changes require an update
+   even when content is unchanged.
 4. For a custom store, implement agxai's `ProvenanceStore` ABC and follow its
    store contract. Pass it to `create_agxai_runtime(store=...)`; ContextSage
    does not define a separate database-store API.
@@ -71,6 +75,19 @@ demonstrates implementations.
   `FrameworkAdapter.propagated_errors`.
 - Preserve `SummaryLineage` across checkpoints to keep later generations
   connected.
+- Preserve `group_id` and `protected_spans` across conversions and checkpoints.
+
+## Reduction invariants
+
+- Supply explicit target and summary budgets with model-specific counters;
+  count complete requests and account for provider framing.
+- A custom `GroupingPolicy` assigns non-overlapping source ranges. A custom
+  `ReductionStrategy` returns disjoint chunk groups; the engine retains
+  omitted chunks and enforces model-call, budget and protection checks.
+- Preserve timeline order by default; opt into grouped reordering only when
+  the application accepts it. Never infer task membership.
+- Exercise exact-text requirements and unsatisfiable budgets. Propagate
+  `ReductionError`; do not turn unsafe results into success-shaped fallbacks.
 
 ## Dependency-component invariants
 

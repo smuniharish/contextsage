@@ -20,6 +20,7 @@ nav = [
   { "User guide" = [
     { "How it works" = "guide/how-it-works.md" },
     { "Configuration" = "guide/configuration.md" },
+    { "Oversized-context reduction" = "guide/oversized-context.md" },
     { "Preservation policies" = "guide/policies.md" },
     { "Content parsing" = "guide/content-parsing.md" },
     { "Validation and recovery" = "guide/validation-recovery.md" },

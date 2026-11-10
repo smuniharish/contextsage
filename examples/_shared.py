@@ -8,6 +8,7 @@ OpenAI-compatible endpoint configured through the environment or a local
 - ``CONTEXTSAGE_LLM_API_KEY``: API key; required by live examples.
 - ``CONTEXTSAGE_LLM_BASE_URL``: base URL ending in ``/v1``; defaults to OpenAI.
 - ``CONTEXTSAGE_LLM_MODEL``: model name; defaults to ``gpt-5-mini``.
+- ``CONTEXTSAGE_LLM_INPUT_BUDGET``: configured model input limit.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING, override
 
 from parsefabric import LanguageModel
 
-from contextsage import EventSink, SummarizationEvent
+from contextsage import EventSink, ModelBudget, SummarizationEvent
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
@@ -29,6 +30,23 @@ if TYPE_CHECKING:
     from contextsage import Message
 
 DEFAULT_LIVE_MODEL = "gpt-5-mini"
+DEMO_BUDGET = ModelBudget(128_000)
+"""An illustrative limit for the offline scripted models."""
+
+
+def live_budget() -> ModelBudget:
+    """Return the input budget configured for the live model.
+
+    Raises:
+        SystemExit: If the model's input limit is missing or invalid.
+    """
+    value = os.environ.get("CONTEXTSAGE_LLM_INPUT_BUDGET")
+    if not value:
+        raise SystemExit("Set CONTEXTSAGE_LLM_INPUT_BUDGET to the live model's input limit.")
+    try:
+        return ModelBudget(int(value), safety_margin=0.1)
+    except ValueError as error:
+        raise SystemExit("CONTEXTSAGE_LLM_INPUT_BUDGET must be a positive input limit.") from error
 
 
 class ScriptedModel(LanguageModel):
@@ -64,6 +82,7 @@ async def chat_model() -> AsyncGenerator[BaseChatModel, None]:
     """
     from dotenv import load_dotenv
     from langchain_openai import ChatOpenAI
+    from openai import DefaultAsyncHttpxClient
 
     load_dotenv()
     api_key = os.environ.get("CONTEXTSAGE_LLM_API_KEY")
@@ -72,15 +91,14 @@ async def chat_model() -> AsyncGenerator[BaseChatModel, None]:
             "Set CONTEXTSAGE_LLM_API_KEY (and optionally CONTEXTSAGE_LLM_BASE_URL "
             "and CONTEXTSAGE_LLM_MODEL) to run the live examples; see .env.example."
         )
-    model = ChatOpenAI(
-        api_key=api_key,
-        base_url=os.environ.get("CONTEXTSAGE_LLM_BASE_URL") or None,
-        model=os.environ.get("CONTEXTSAGE_LLM_MODEL") or DEFAULT_LIVE_MODEL,
-    )
-    try:
+    async with DefaultAsyncHttpxClient() as client:
+        model = ChatOpenAI(
+            api_key=api_key,
+            base_url=os.environ.get("CONTEXTSAGE_LLM_BASE_URL") or None,
+            model=os.environ.get("CONTEXTSAGE_LLM_MODEL") or DEFAULT_LIVE_MODEL,
+            http_async_client=client,
+        )
         yield model
-    finally:
-        await model.root_async_client.close()
 
 
 def first_line(text: str, width: int = 88) -> str:

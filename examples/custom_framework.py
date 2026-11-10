@@ -19,12 +19,22 @@ from __future__ import annotations
 import asyncio
 from typing import Any, cast, override
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 
-from contextsage import ContextSummarizer, FrameworkAdapter, Message, Role, SummaryLineage, ToolCall
+from contextsage import (
+    ContextSummarizer,
+    FrameworkAdapter,
+    Message,
+    ProtectedSpan,
+    Role,
+    SummaryLineage,
+    ToolCall,
+)
 
 type ChatDict = dict[str, Any]
 LINEAGE = "contextsage_lineage"
+GROUP = "contextsage_group"
+PROTECTED = "contextsage_protected_spans"
 
 
 class ChatDictAdapter(FrameworkAdapter[ChatDict]):
@@ -45,12 +55,16 @@ class ChatDictAdapter(FrameworkAdapter[ChatDict]):
             lineage=None
             if lineage is None
             else SummaryLineage.from_dict(lineage, summary_id=native["id"]),
+            group_id=native.get(GROUP),
+            protected_spans=tuple(
+                ProtectedSpan(span["start"], span["end"]) for span in native.get(PROTECTED, ())
+            ),
             native=native,
         )
 
     @override
     def from_message(self, message: Message) -> ChatDict:
-        if isinstance(message.native, dict) and message.native.get("content") == message.content:
+        if isinstance(message.native, dict) and self.to_message(message.native) == message:
             return cast("ChatDict", message.native)
         native: ChatDict = {"role": message.role, "content": message.content, "id": message.id}
         if message.tool_calls:
@@ -62,6 +76,12 @@ class ChatDictAdapter(FrameworkAdapter[ChatDict]):
             native["tool_call_id"] = message.tool_call_id
         if message.lineage is not None:
             native[LINEAGE] = message.lineage.to_dict()
+        if message.group_id is not None:
+            native[GROUP] = message.group_id
+        if message.protected_spans:
+            native[PROTECTED] = [
+                {"start": span.start, "end": span.end} for span in message.protected_spans
+            ]
         return native
 
 
@@ -93,6 +113,8 @@ async def main() -> None:
     ]
     async with ContextSummarizer(
         ScriptedModel("The user had replicas checked; all were healthy."),
+        target_budget=DEMO_BUDGET,
+        summary_budget=DEMO_BUDGET,
         trigger=("messages", 9),
         keep=("messages", 4),
         propagate_errors=adapter.propagated_errors,

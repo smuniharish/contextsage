@@ -54,8 +54,8 @@ class LoggingEventSink(EventSink):
 class OpenTelemetryEventSink(EventSink):
     """Record every event as OpenTelemetry metrics.
 
-    Instruments, all tagged with ``validation_status``, ``recovery_status`` and
-    ``policy``:
+    Instruments, all tagged with ``validation_status``, ``recovery_status``,
+    ``policy`` and ``strategy``:
 
     - ``contextsage.summarizations`` (counter): rewritten histories.
     - ``contextsage.input_tokens`` and ``contextsage.output_tokens``
@@ -64,6 +64,10 @@ class OpenTelemetryEventSink(EventSink):
     - ``contextsage.compacted_units`` (counter): units compacted
       deterministically.
     - ``contextsage.duration`` (histogram, ``ms``): time spent summarizing.
+    - ``contextsage.model_calls`` and ``contextsage.reduction_passes``
+      (histograms): work performed per reduction.
+    - ``contextsage.source_chunks`` (histogram): initial source chunks.
+    - ``contextsage.max_request_tokens`` (histogram): largest summary request.
 
     ContextSage does not configure an OpenTelemetry SDK; without one, the
     API's no-op meter records nothing. Install ``contextsage[otel]`` for the
@@ -96,6 +100,20 @@ class OpenTelemetryEventSink(EventSink):
         self._duration = meter.create_histogram(
             "contextsage.duration", unit="ms", description="Time spent summarizing."
         )
+        self._calls = meter.create_histogram(
+            "contextsage.model_calls", unit="{call}", description="Calls per reduction."
+        )
+        self._passes = meter.create_histogram(
+            "contextsage.reduction_passes",
+            unit="{pass}",
+            description="Planning passes per reduction.",
+        )
+        self._chunks = meter.create_histogram(
+            "contextsage.source_chunks", unit="{chunk}", description="Initial source chunks."
+        )
+        self._requests = meter.create_histogram(
+            "contextsage.max_request_tokens", unit="{token}", description="Largest summary request."
+        )
 
     @override
     async def emit(self, event: SummarizationEvent) -> None:
@@ -103,6 +121,7 @@ class OpenTelemetryEventSink(EventSink):
             "validation_status": event.validation_status,
             "recovery_status": event.recovery_status,
             "policy": event.policy,
+            "strategy": event.strategy,
         }
         self._summarizations.add(1, attributes)
         self._input_tokens.record(event.input_tokens, attributes)
@@ -110,6 +129,10 @@ class OpenTelemetryEventSink(EventSink):
         self._ratio.record(event.compression_ratio, attributes)
         self._compacted.add(event.compacted_units, attributes)
         self._duration.record(event.latency_ms, attributes)
+        self._calls.record(event.model_calls, attributes)
+        self._passes.record(event.reduction_passes, attributes)
+        self._chunks.record(event.source_chunks, attributes)
+        self._requests.record(event.max_request_tokens, attributes)
 
 
 class CompositeEventSink(EventSink):

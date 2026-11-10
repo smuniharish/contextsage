@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 
-from _shared import EventCollector, chat_model
+from _shared import EventCollector, chat_model, live_budget
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
@@ -42,6 +42,8 @@ async def main() -> None:
         sink = EventCollector()
         middleware = IntelligentSummarizationMiddleware(
             model,
+            target_budget=live_budget(),
+            same_model_budget=True,
             trigger=("tokens", 2_000),
             keep=("messages", 6),
             sink=sink,

@@ -88,7 +88,9 @@ jobs:
       - name: Check the recorded output of every offline example
         run: uv run python examples/verify_examples.py
       - name: Benchmark smoke run
-        run: uv run python benchmarks/bench_middleware.py --smoke
+        run: |
+          uv run python benchmarks/bench_middleware.py --smoke
+          uv run python benchmarks/bench_overflow.py --smoke
 
   postgres:
     name: PostgreSQL provenance example

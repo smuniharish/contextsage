@@ -17,7 +17,7 @@ import asyncio
 import json
 
 from _langchain_shared import scripted_chat_model
-from _shared import EventCollector, first_line
+from _shared import DEMO_BUDGET, EventCollector, first_line
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import tool
@@ -62,7 +62,12 @@ async def main() -> None:
     )
     sink = EventCollector()
     middleware = IntelligentSummarizationMiddleware(
-        summary_model, trigger=("tokens", 2_000), keep=("messages", 2), sink=sink
+        summary_model,
+        target_budget=DEMO_BUDGET,
+        summary_budget=DEMO_BUDGET,
+        trigger=("tokens", 2_000),
+        keep=("messages", 2),
+        sink=sink,
     )
     agent = create_agent(model=agent_model, tools=[incident_report], middleware=[middleware])
     try:

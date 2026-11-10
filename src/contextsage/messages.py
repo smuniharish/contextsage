@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal, get_args
 
-__all__ = ["Fact", "Message", "Role", "SummaryLineage", "ToolCall"]
+__all__ = ["Fact", "Message", "ProtectedSpan", "Role", "SummaryLineage", "ToolCall"]
 
 type Role = Literal["system", "user", "assistant", "tool"]
 """Who wrote a message: the system prompt, the user, the agent's model or a tool."""
@@ -50,6 +50,28 @@ class Fact:
 
 
 @dataclass(frozen=True, slots=True)
+class ProtectedSpan:
+    """A half-open range of message text that must survive exactly.
+
+    The start and end are zero-based character offsets, not byte offsets.
+    """
+
+    start: int
+    end: int
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.start, bool)
+            or not isinstance(self.start, int)
+            or isinstance(self.end, bool)
+            or not isinstance(self.end, int)
+            or self.start < 0
+            or self.end <= self.start
+        ):
+            raise ValueError("protected span must have 0 <= start < end")
+
+
+@dataclass(frozen=True, slots=True)
 class SummaryLineage:
     """Identity and ancestry of a summary message.
 
@@ -63,12 +85,14 @@ class SummaryLineage:
         source_summary_ids: IDs of the earlier summaries this one replaced.
         facts: Facts that later summarizations must keep, after the messages
             they came from are gone.
+        protected_texts: Exact text that later summarizations must retain.
     """
 
     summary_id: str
     generation: int = 1
     source_summary_ids: tuple[str, ...] = ()
     facts: tuple[Fact, ...] = ()
+    protected_texts: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return the lineage as a JSON-compatible dictionary.
@@ -84,15 +108,15 @@ class SummaryLineage:
                 {"statement": fact.statement, "required": list(fact.required)}
                 for fact in self.facts
             ],
+            "protected_texts": list(self.protected_texts),
         }
 
     @classmethod
     def from_dict(cls, record: object, *, summary_id: str) -> SummaryLineage:
         """Read a lineage record written by `to_dict`, tolerating damage.
 
-        A record edited by hand or truncated in a checkpoint never fails a
-        run: malformed fields fall back to the values of a first summary and
-        malformed facts are skipped.
+        Malformed identity, ancestry and fact fields are tolerated. Invalid
+        protected-text requirements raise instead of silently dropping them.
 
         Args:
             record: The stored record, of any type.
@@ -101,12 +125,20 @@ class SummaryLineage:
 
         Returns:
             The lineage.
+
+        Raises:
+            ValueError: If the protected-text requirements are malformed.
         """
         data = record if isinstance(record, Mapping) else {}
         recorded_id = data.get("summary_id")
         generation = data.get("generation")
         sources = data.get("source_summary_ids")
         facts = data.get("facts")
+        protected = data.get("protected_texts", ())
+        if not isinstance(protected, (list, tuple)) or not all(
+            isinstance(text, str) and text for text in protected
+        ):
+            raise ValueError("summary lineage protected_texts must be nonempty strings")
         return cls(
             summary_id=recorded_id if isinstance(recorded_id, str) and recorded_id else summary_id,
             generation=generation
@@ -118,6 +150,7 @@ class SummaryLineage:
             facts=tuple(fact for entry in facts if (fact := _recorded_fact(entry)) is not None)
             if isinstance(facts, (list, tuple))
             else (),
+            protected_texts=tuple(protected),
         )
 
 
@@ -151,6 +184,8 @@ class Message:
             it to ``False`` for content that is not plain text, such as image
             blocks, so it is never compacted.
         lineage: Set on summary messages; see `SummaryLineage`.
+        group_id: Optional explicit task, source or section group.
+        protected_spans: Ranges of ``content`` that must be retained exactly.
         native: The framework's own message object, for adapters to update
             instead of rebuilding. Ignored by ContextSage and by equality.
 
@@ -166,6 +201,8 @@ class Message:
     tool_call_id: str | None = None
     rewritable: bool = True
     lineage: SummaryLineage | None = None
+    group_id: str | None = None
+    protected_spans: tuple[ProtectedSpan, ...] = ()
     native: object = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -173,6 +210,15 @@ class Message:
             raise ValueError(f"role must be one of {sorted(_ROLES)}, got {self.role!r}")
         if not isinstance(self.content, str):
             raise ValueError("content must be a string")
+        if self.group_id is not None and (
+            not isinstance(self.group_id, str) or not self.group_id.strip()
+        ):
+            raise ValueError("group_id must be a nonempty string or None")
+        if not isinstance(self.protected_spans, tuple) or not all(
+            isinstance(span, ProtectedSpan) and span.end <= len(self.content)
+            for span in self.protected_spans
+        ):
+            raise ValueError("protected_spans must be ranges within the message content")
 
     @property
     def is_summary(self) -> bool:
@@ -180,5 +226,10 @@ class Message:
         return self.lineage is not None
 
     def with_content(self, content: str) -> Message:
-        """Return a copy with new ``content``, keeping every other field."""
+        """Return a copy with new ``content``, keeping protected spans intact."""
+        if any(
+            content[span.start : span.end] != self.content[span.start : span.end]
+            for span in self.protected_spans
+        ):
+            raise ValueError("new content changes a protected span")
         return replace(self, content=content)

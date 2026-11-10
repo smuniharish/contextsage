@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from parsefabric.execution import AsyncExecutionBackend
@@ -10,14 +11,17 @@ from parsefabric.execution import AsyncExecutionBackend
 from contextsage import (
     BalancedPolicy,
     ContextSummarizer,
+    Fact,
     MaximumCompressionPolicy,
     MaximumPreservationPolicy,
+    ModelBudget,
     ParsingOptions,
-    TokenizerTokenCounter,
+    ReductionError,
 )
-from contextsage._pipeline.models import Preservation
+from contextsage._pipeline.models import Kind, Preservation, Unit
+from contextsage._pipeline.pipeline import _retain_facts
 from contextsage._pipeline.preservation import classify
-from contextsage._pipeline.recovery import fallback, restate
+from contextsage._pipeline.recovery import restate
 from contextsage._pipeline.relationships import MAX_DISTINCT_VALUES, find_contradictions
 from contextsage._pipeline.validation import orphaned_tool_results, validate
 from tests.property.strategies import SENTENCES, conversations, documents
@@ -36,7 +40,6 @@ PIPELINES: dict[PreservationPolicy, Pipeline] = {
     policy: asyncio.run(pipeline(policy)) for policy in POLICIES
 }
 BALANCED = POLICIES[1]
-COUNTER = TokenizerTokenCounter()
 
 
 def analyze(messages: list[Message], policy: PreservationPolicy = BALANCED) -> Analysis:
@@ -49,7 +52,12 @@ def rewrite(
     async def run() -> tuple[Message, ...] | None:
         parsing = ParsingOptions(code_detector=None, backend=AsyncExecutionBackend())
         async with ContextSummarizer(
-            model, trigger=("tokens", threshold), keep=keep, parsing=parsing
+            model,
+            target_budget=ModelBudget(128_000),
+            same_model_budget=True,
+            trigger=("tokens", threshold),
+            keep=keep,
+            parsing=parsing,
         ) as summarizer:
             result = await summarizer.summarize(messages, thread_id="property")
         return None if result is None else result.messages
@@ -80,6 +88,21 @@ def test_every_fact_is_present_before_and_after_compaction(messages, policy):
     facts = prepared.analysis.facts
     assert validate(messages, facts).missing == ()
     assert validate(prepared.messages, facts).missing == ()
+
+
+@given(st.lists(st.tuples(st.text(max_size=24), st.text(max_size=24)), min_size=1, max_size=8))
+def test_fact_guard_never_loses_facts_present_in_the_original(rewrites):
+    messages = [user(original) for original, _ in rewrites]
+    units = tuple(
+        Unit(str(index), index, "user", Kind.TEXT, message.content, 1, (), ())
+        for index, message in enumerate(messages)
+    )
+    replacements = {str(index): rewritten for index, (_, rewritten) in enumerate(rewrites)}
+    facts = tuple(
+        Fact(f"fact {index}", (original,)) for index, (original, _) in enumerate(rewrites)
+    )
+    compacted, _ = _retain_facts(messages, units, replacements, facts)
+    assert set(validate(compacted, facts).missing) <= set(validate(messages, facts).missing)
 
 
 @given(conversations())
@@ -133,36 +156,6 @@ def test_restating_missing_facts_always_satisfies_validation(messages):
     assert validate(restated, facts).missing == ()
 
 
-@given(
-    conversations(),
-    st.one_of(
-        st.tuples(st.just("messages"), st.integers(min_value=1, max_value=6)),
-        st.tuples(st.just("tokens"), st.integers(min_value=1, max_value=400)),
-    ),
-)
-def test_fallback_windows_are_always_valid(messages, keep):
-    facts = analyze(messages).facts
-    window, index = asyncio.run(
-        fallback(
-            messages,
-            keep=keep,
-            counter=COUNTER,
-            facts=lambda candidate: validate(candidate, facts).missing,
-        )
-    )
-    assert_valid(window)
-    if messages[0].role == "system":
-        assert window[0] is messages[0]
-    assert validate(window, facts).missing == ()
-    assert index is None or window[index].is_summary
-    tail = [
-        messages.index(message)
-        for message in window
-        if message.id is not None and message.role != "system"
-    ]
-    assert tail == list(range(len(messages) - len(tail), len(messages)))
-
-
 @settings(max_examples=25, deadline=None)
 @given(
     conversations(),
@@ -177,10 +170,16 @@ def test_summarizer_always_returns_a_valid_history(messages, threshold, keep):
 
 @settings(max_examples=15, deadline=None)
 @given(conversations(), st.integers(min_value=1, max_value=4))
-def test_failing_summary_models_never_break_the_agent(messages, keep):
-    rewritten = rewrite(FailingModel(), messages, threshold=1, keep=("messages", keep))
-    if rewritten is not None:
-        assert_valid(rewritten)
+def test_failing_summary_models_never_silently_discard_history(messages, keep):
+    original = tuple(messages)
+    if len([message for message in messages if message.role != "system"]) > keep:
+        with pytest.raises(ReductionError, match="summary model failed"):
+            rewrite(FailingModel(), messages, threshold=1, keep=("messages", keep))
+    else:
+        rewritten = rewrite(FailingModel(), messages, threshold=1, keep=("messages", keep))
+        if rewritten is not None:
+            assert_valid(rewritten)
+    assert tuple(messages) == original
 
 
 @given(SENTENCES, documents())

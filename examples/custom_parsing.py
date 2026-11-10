@@ -17,7 +17,7 @@ import asyncio
 from typing import override
 
 import sqlglot
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 from parsefabric import ParseContext, ParsedEvent, ParseIssue, ParseResult
 from parsefabric.capabilities import ParserCapabilities
 from parsefabric.parser import Parser
@@ -25,7 +25,7 @@ from parsefabric.patterns import RegexPattern
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from contextsage import ContextSummarizer, Message, ParsingOptions
+from contextsage import ContextSummarizer, Message, ParsingOptions, ToolCall
 
 
 class SQLParser(Parser):
@@ -82,6 +82,7 @@ TOOL_OUTPUT = (
 )
 HISTORY = [
     Message("user", "Why is the orders query slow?"),
+    Message("assistant", "", tool_calls=(ToolCall("call-1", "query_report"),)),
     Message("tool", TOOL_OUTPUT, tool_call_id="call-1"),
 ]
 
@@ -95,6 +96,8 @@ async def main() -> None:
     for label, parsing in (("built-in parsing only", None), ("with the SQL parser", with_sql)):
         async with ContextSummarizer(
             ScriptedModel("The user asked why the orders query is slow."),
+            target_budget=DEMO_BUDGET,
+            summary_budget=DEMO_BUDGET,
             trigger=("messages", 2),
             keep=("messages", 1),
             parsing=parsing,

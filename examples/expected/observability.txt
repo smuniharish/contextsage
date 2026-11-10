@@ -5,7 +5,7 @@ log record 'contextsage summarization':
   "trigger_reason": "6 messages >= 6",
   "input_messages": 6,
   "input_tokens": 1604,
-  "available_tokens": 109200,
+  "available_tokens": 128000,
   "overflow_tokens": 0,
   "prepared_tokens": 111,
   "output_messages": 3,
@@ -20,7 +20,13 @@ log record 'contextsage summarization':
   },
   "validation_status": "failed_recovered",
   "recovery_status": "restated_facts",
-  "policy": "BalancedPolicy"
+  "policy": "BalancedPolicy",
+  "strategy": "SequentialReduction",
+  "model_calls": 1,
+  "reduction_passes": 1,
+  "source_chunks": 3,
+  "max_request_tokens": 372,
+  "early_stopped": true
 }
 alert: recovery 'restated_facts' after 6 messages >= 6
 
@@ -30,4 +36,8 @@ OpenTelemetry metrics:
   contextsage.output_tokens: sum=55
   contextsage.compression_ratio: sum=0.03428927680798005
   contextsage.compacted_units: 1
-  attributes: {'validation_status': 'failed_recovered', 'recovery_status': 'restated_facts', 'policy': 'BalancedPolicy'}
+  contextsage.model_calls: sum=1
+  contextsage.reduction_passes: sum=1
+  contextsage.source_chunks: sum=3
+  contextsage.max_request_tokens: sum=372
+  attributes: {'validation_status': 'failed_recovered', 'recovery_status': 'restated_facts', 'policy': 'BalancedPolicy', 'strategy': 'SequentialReduction'}

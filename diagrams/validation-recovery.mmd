@@ -3,8 +3,8 @@ flowchart TB
     facts -- yes --> pairs{"Every tool result<br/>has its tool call?"}
     facts -- no --> restate["Restate the missing facts<br/>verbatim in the summary"]
     restate --> pairs
-    pairs -- yes --> valid(["passed or<br/>failed_recovered"])
-    pairs -- no --> orphaned(["failed_unrecovered,<br/>logged as a warning"])
-    failure["Summary model fails"] --> trim["Trim to the keep window,<br/>keeping tool exchanges whole"]
-    trim --> notice["Add a notice with the latest<br/>request and the lost facts"]
-    notice --> fallback(["trimmed_fallback"])
+    pairs -- no --> error(["Raise ReductionError"])
+    pairs -- yes --> exact{"Exact protected text<br/>and budget satisfied?"}
+    exact -- yes --> valid(["passed, failed_recovered,<br/>or validation disabled"])
+    exact -- no --> error
+    failure["Summary model fails or<br/>constraints cannot be met"] --> error

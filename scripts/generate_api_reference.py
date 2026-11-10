@@ -33,7 +33,28 @@ _SOURCES: dict[int, str] = {}
 
 SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("Core engine", PACKAGE, ("ContextSummarizer", "SummarizationResult")),
-    ("Message model", PACKAGE, ("Message", "ToolCall", "Fact", "SummaryLineage", "Role")),
+    (
+        "Message model",
+        PACKAGE,
+        ("Message", "ToolCall", "Fact", "ProtectedSpan", "SummaryLineage", "Role"),
+    ),
+    (
+        "Budgets and reduction",
+        PACKAGE,
+        (
+            "ModelBudget",
+            "SourceRange",
+            "GroupAssignment",
+            "GroupingPolicy",
+            "MessageGrouping",
+            "ReductionChunk",
+            "ReductionPlan",
+            "ReductionStrategy",
+            "SequentialReduction",
+            "HierarchicalReduction",
+            "GroupedReduction",
+        ),
+    ),
     (
         "Extension ABCs",
         PACKAGE,
@@ -75,7 +96,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "Errors and agxai",
         PACKAGE,
-        ("ContextSageError", "ConfigurationError", "create_agxai_runtime"),
+        ("ContextSageError", "ConfigurationError", "ReductionError", "create_agxai_runtime"),
     ),
     (
         "Optional LangChain integration",
@@ -85,7 +106,9 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "LangChainAdapter",
             "LangChainSummaryModel",
             "LangChainTokenCounter",
+            "GROUP_KEY",
             "LINEAGE_KEY",
+            "PROTECTED_SPANS_KEY",
         ),
     ),
 )

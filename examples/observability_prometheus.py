@@ -15,7 +15,7 @@ import asyncio
 import os
 from typing import override
 
-from _shared import ScriptedModel
+from _shared import DEMO_BUDGET, ScriptedModel
 from prometheus_client import CollectorRegistry, Counter, Histogram, start_http_server
 
 from contextsage import ContextSummarizer, EventSink, Message, SummarizationEvent, ToolCall
@@ -98,6 +98,8 @@ async def main() -> None:
     try:
         async with ContextSummarizer(
             ScriptedModel("The nightly sync for tenant T-310 aborted."),
+            target_budget=DEMO_BUDGET,
+            summary_budget=DEMO_BUDGET,
             trigger=("tokens", 500),
             keep=("messages", 2),
             sink=PrometheusEventSink(registry),

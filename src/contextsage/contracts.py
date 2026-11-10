@@ -39,7 +39,7 @@ class TokenCounter(ABC):
     """Counts the tokens a list of messages occupies in a model's context.
 
     Implement `count` with the model's own tokenizer when exact budgets
-    matter. The engine counts the whole history before every model call, so
+    matter. The engine counts histories and complete summary requests, so
     cache per message when counting is expensive, as
     `contextsage.TokenizerTokenCounter` does.
     """
@@ -160,6 +160,8 @@ class FrameworkAdapter[NativeT](ABC):
     `from_messages` convert whole histories. Keep the framework object in
     `contextsage.Message.native` so that `from_message` can return it unchanged,
     or update it in place of rebuilding, when ContextSage did not rewrite it.
+    Preserve lineage, group IDs and protected spans across framework metadata
+    and checkpoints, including metadata changes on otherwise unchanged text.
 
     `contextsage.integrations.langchain.LangChainAdapter` is the reference
     implementation.
@@ -169,10 +171,9 @@ class FrameworkAdapter[NativeT](ABC):
     def propagated_errors(self) -> tuple[type[BaseException], ...]:
         """Exceptions from the summary model that must reach the framework.
 
-        ContextSage recovers from summary-model failures by trimming the
-        history. Frameworks that signal control flow with exceptions, such as
-        LangGraph interrupts, list those exception types here. The default is
-        none.
+        Frameworks that signal control flow with exceptions, such as LangGraph
+        interrupts, list those exception types here. ContextSage re-raises them
+        unchanged instead of wrapping them. The default is none.
         """
         return ()
 

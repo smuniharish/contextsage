@@ -1,13 +1,24 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 import pytest
 
-from contextsage import JSONCompaction, Message
+import contextsage._pipeline.pipeline as pipeline_module
+from contextsage import (
+    BalancedPolicy,
+    Fact,
+    JSONCompaction,
+    MaximumCompressionPolicy,
+    MaximumPreservationPolicy,
+    Message,
+    SummaryLineage,
+)
 from contextsage._pipeline import transformation
 from contextsage._pipeline.models import Kind, ParsedJSON, Preservation, Unit
+from contextsage._pipeline.pipeline import _retain_facts
 from contextsage._pipeline.signals import (
     DEFAULT_IDENTIFIER_PATTERNS,
     find_identifiers,
@@ -18,7 +29,8 @@ from contextsage._pipeline.transformation import (
     compact_json,
     plan,
 )
-from tests.support.builders import heartbeat_log, system, tool, units
+from contextsage._pipeline.validation import validate
+from tests.support.builders import heartbeat_log, pipeline, system, tool, units, user
 
 
 def log_unit(
@@ -231,6 +243,114 @@ def test_must_preserve_json_is_only_compacted_losslessly():
     assert expand(json.loads(lossless)) == items
     lossy = compact(unit, mode=JSONCompaction.SAMPLE, lossy=True)
     assert lossy == '[{"__repeated__":30,"value":{"sku":"A-1","qty":1}}]'
+
+
+@pytest.mark.parametrize(
+    "policy", [MaximumPreservationPolicy(), BalancedPolicy(), MaximumCompressionPolicy()]
+)
+async def test_compaction_keeps_literal_facts_without_discarding_safe_work(policy):
+    messages = [user('{"items": [ 1, 2 ]}'), user('{"MUST": null}')]
+    prepared = await (await pipeline(policy)).prepare(messages)
+    assert prepared.analysis.facts
+    assert validate(prepared.messages, prepared.analysis.facts).missing == ()
+    assert prepared.messages[0].content == '{"items":[1,2]}'
+    assert prepared.messages[1] is messages[1]
+    assert prepared.compacted_units == 1
+
+
+async def test_compaction_does_not_restore_facts_absent_from_the_original_history():
+    fact = Fact("Missing earlier fact", ("missing earlier fact",))
+    message = Message(
+        "user",
+        '{"items": [ 1, 2 ]}',
+        lineage=SummaryLineage(summary_id="s", facts=(fact,)),
+    )
+    prepared = await (await pipeline()).prepare([message])
+    assert prepared.messages[0].content == '{"items":[1,2]}'
+    assert validate(prepared.messages, prepared.analysis.facts).missing == (fact,)
+    assert prepared.compacted_units == 1
+
+
+def text_unit(unit_id: str, index: int, text: str) -> Unit:
+    return Unit(unit_id, index, "user", Kind.TEXT, text, 1, (), ())
+
+
+def test_fact_guard_keeps_safe_compaction_in_the_same_message():
+    first, second = '{"MUST": null}\n', '{"items": [ 1, 2 ]}'
+    message = user(first + second)
+    units = (text_unit("a", 0, first), text_unit("b", 0, second))
+    fact = Fact("User instruction", ('{"MUST": null}',))
+    compacted, count = _retain_facts(
+        [message], units, {"a": '{"MUST":null}\n', "b": '{"items":[1,2]}'}, (fact,)
+    )
+    assert compacted[0].content == first + '{"items":[1,2]}'
+    assert count == 1
+
+
+def test_fact_guard_rechecks_all_original_facts_after_each_restore():
+    messages = [user("A0 and filler"), user("Z and more filler"), user('{"x": [1, 2]}')]
+    units = tuple(
+        text_unit(str(index), index, message.content) for index, message in enumerate(messages)
+    )
+    facts = (Fact("A0", ("A0",)), Fact("Z", ("Z",)))
+    compacted, count = _retain_facts(
+        messages, units, {"0": "x", "1": "A0", "2": '{"x":[1,2]}'}, facts
+    )
+    assert validate(compacted, facts).missing == ()
+    assert compacted[0] is messages[0]
+    assert compacted[1] is messages[1]
+    assert compacted[2].content == '{"x":[1,2]}'
+    assert count == 1
+
+
+def test_fact_guard_batches_long_cascades(monkeypatch):
+    count = 150
+    messages = [user(f"fact{index:04d} padded") for index in range(count)]
+    units = tuple(
+        text_unit(str(index), index, message.content) for index, message in enumerate(messages)
+    )
+    facts = tuple(Fact(f"fact{index:04d}", (f"fact{index:04d}",)) for index in range(count))
+    replacements = {
+        str(index): "x" if index == 0 else f"fact{index - 1:04d}" for index in range(count)
+    }
+    original_validate = pipeline_module.validate
+    calls = 0
+
+    def counted_validate(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original_validate(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline_module, "validate", counted_validate)
+    compacted, rewrites = _retain_facts(messages, units, replacements, facts)
+    assert compacted == messages
+    assert rewrites == 0
+    assert calls <= 4
+
+
+def test_fact_guard_restores_a_message_when_a_fact_spans_units():
+    messages = [user("alpha beta"), user('{"x": [1, 2]}')]
+    units = (
+        text_unit("a", 0, "alpha "),
+        text_unit("b", 0, "beta"),
+        text_unit("c", 1, messages[1].content),
+    )
+    fact = Fact("alpha beta", ("alpha beta",))
+    compacted, count = _retain_facts(messages, units, {"a": "alpha", "c": '{"x":[1,2]}'}, (fact,))
+    assert compacted[0] is messages[0]
+    assert compacted[1].content == '{"x":[1,2]}'
+    assert count == 1
+
+
+def test_fact_guard_restores_the_original_history_if_a_fact_spans_messages(caplog):
+    messages = [user("foo"), user("bar")]
+    units = (text_unit("a", 0, "foo"), text_unit("b", 1, "bar"))
+    fact = Fact("joined", ("foo\0bar",))
+    with caplog.at_level(logging.WARNING, logger="contextsage"):
+        compacted, count = _retain_facts(messages, units, {"a": "f"}, (fact,))
+    assert compacted == messages
+    assert count == 0
+    assert "skipped compaction to preserve required facts" in caplog.text
 
 
 @pytest.mark.parametrize("pattern", [re.compile(r"worker-\d")])

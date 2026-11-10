@@ -40,8 +40,16 @@ framework's history to `contextsage.Message`, then call the async engine before
 the next model turn:
 
 ```python
+from contextsage import ContextSummarizer, ModelBudget
+
+
 async def summarize_history(summary_model, messages):
-    async with ContextSummarizer(summary_model, trigger=("tokens", 100_000)) as engine:
+    async with ContextSummarizer(
+        summary_model,
+        target_budget=ModelBudget(128_000),
+        summary_budget=ModelBudget(64_000),
+        trigger=("tokens", 100_000),
+    ) as engine:
         result = await engine.summarize(messages, thread_id="conversation-42")
         if result is not None:
             messages = list(result.messages)
@@ -53,18 +61,32 @@ and records lineage. If the history does not meet the trigger, `summarize`
 returns `None`. See the runnable [quickstart](examples/quickstart.py) and the
 [core concepts](docs/guide/how-it-works.md).
 
+The budgets above are illustrative: configure the actual agent and summary
+model limits, provider overhead, and model-specific token counters. If
+compaction is not enough, ContextSage can reduce oversized context using
+sequential, hierarchical, or explicitly grouped passes. It raises
+`ReductionError` when the configured constraints cannot be met safely.
+Summarization cannot guarantee semantic equivalence; protect exact text and
+choose a trusted provider when needed. See
+[oversized-context reduction](docs/guide/oversized-context.md).
+
 ## Integrations
 
 The optional LangChain integration wraps the same core engine:
 
 ```python
+from contextsage import ModelBudget
 from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
 
-middleware = IntelligentSummarizationMiddleware(
-    "openai:gpt-5-mini",
-    trigger=("tokens", 100_000),
-    keep=("messages", 20),
-)
+
+def make_middleware(summary_model):
+    return IntelligentSummarizationMiddleware(
+        summary_model,
+        target_budget=ModelBudget(128_000),
+        summary_budget=ModelBudget(64_000),
+        trigger=("tokens", 100_000),
+        keep=("messages", 20),
+    )
 ```
 
 Or implement `FrameworkAdapter` for your framework's message type. The
@@ -92,8 +114,8 @@ demonstrates custom components from both packages.
 ## Examples and documentation
 
 The [examples](examples/README.md) include framework adapters, LangChain,
-PostgreSQL provenance, OpenTelemetry, Prometheus, custom parsing, policies,
-and recovery. Scripted examples run without API keys and their output is
+PostgreSQL provenance, OpenTelemetry, Prometheus, native reduction, custom
+parsing, policies, and safe failure. Scripted examples run without API keys and their output is
 verified in CI. The
 [documentation site](https://contextsage.readthedocs.io/) includes
 installation, configuration, integration guides, operations guidance and the

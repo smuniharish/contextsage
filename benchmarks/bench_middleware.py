@@ -24,7 +24,14 @@ from typing import TYPE_CHECKING, override
 
 from parsefabric import LanguageModel
 
-from contextsage import ContextSummarizer, Message, ParsingOptions, SummarizationEvent, ToolCall
+from contextsage import (
+    ContextSummarizer,
+    Message,
+    ModelBudget,
+    ParsingOptions,
+    SummarizationEvent,
+    ToolCall,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -116,6 +123,8 @@ async def _run(case: Case, history: list[Message]) -> SummarizationEvent:
     parsing = ParsingOptions(code_detector=None) if not case.code_detection else None
     async with ContextSummarizer(
         ScriptedModel(),
+        target_budget=ModelBudget(128_000),
+        summary_budget=ModelBudget(128_000),
         trigger=("messages", 4),
         keep=("messages", 2),
         parsing=parsing,
