@@ -3,7 +3,7 @@
 ContextSage uses parsefabric's mixed-content parser to identify prose, JSON,
 logs, tables, code and stack traces inside each `Message.content`. Parsing
 determines which deterministic compaction and preservation rules apply.
-Configure it with `ParsingOptions`:
+Configure it with `ParsingOptions`, passed through `AnalysisConfig`:
 
 <figure class="diagram" markdown="span">
   ![The mixed-content parser routes fenced blocks, custom routes, JSON, line patterns and code detection into typed content units.](../assets/diagrams/decomposition.png){ width="720" }
@@ -11,15 +11,14 @@ Configure it with `ParsingOptions`:
 </figure>
 
 ```python
-from contextsage import ContextSummarizer, ParsingOptions
+from dataclasses import replace
+
+from contextsage import AnalysisConfig, ContextSummarizer, ParsingOptions
 
 
-async def prepare_summarizer(model, target_budget):
-    async with ContextSummarizer(
-        model,
-        target_budget=target_budget,
-        parsing=ParsingOptions(max_concurrency=16),
-    ) as summarizer:
+async def prepare_summarizer(config):
+    analysis = AnalysisConfig(parsing=ParsingOptions(max_concurrency=16))
+    async with ContextSummarizer(replace(config, analysis=analysis)) as summarizer:
         await summarizer.prepare()
 ```
 

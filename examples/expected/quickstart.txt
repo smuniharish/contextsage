@@ -1,12 +1,12 @@
 History after summarization:
   system    You are an on-call SRE assistant.
-  summary   The payments outage INC-9931 was traced to transaction TX-991 and a saturated connect...
+  summary   Investigate the payments outage. Incident INC-9931: elevated latency on the payments ...
   assistant INC-9931 is caused by connection pool exhaustion.
   user      Is any other service affected?
 
 tokens before:      3272
 after compaction:   155
-after summary:      75
-compression ratio:  0.023
+after summary:      91
+compression ratio:  0.028
 validation:         passed
-must-keep facts:    2
+must-keep facts:    5

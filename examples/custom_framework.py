@@ -22,12 +22,17 @@ from typing import Any, cast, override
 from _shared import DEMO_BUDGET, ScriptedModel
 
 from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     FrameworkAdapter,
     Message,
     ProtectedSpan,
+    ReductionConfig,
     Role,
+    SummarizationRequest,
     SummaryLineage,
+    TokenizerTokenCounter,
     ToolCall,
 )
 
@@ -52,9 +57,11 @@ class ChatDictAdapter(FrameworkAdapter[ChatDict]):
                 for call in native.get("tool_calls", ())
             ),
             tool_call_id=native.get("tool_call_id"),
-            lineage=None
-            if lineage is None
-            else SummaryLineage.from_dict(lineage, summary_id=native["id"]),
+            lineage=(
+                None
+                if lineage is None
+                else SummaryLineage.from_dict(lineage, summary_id=native["id"])
+            ),
             group_id=native.get(GROUP),
             protected_spans=tuple(
                 ProtectedSpan(span["start"], span["end"]) for span in native.get(PROTECTED, ())
@@ -112,17 +119,24 @@ async def main() -> None:
         {"role": "system", "content": "You are a database assistant.", "id": "s"}
     ]
     async with ContextSummarizer(
-        ScriptedModel("The user had replicas checked; all were healthy."),
-        target_budget=DEMO_BUDGET,
-        summary_budget=DEMO_BUDGET,
-        trigger=("messages", 9),
-        keep=("messages", 4),
-        propagate_errors=adapter.propagated_errors,
+        ContextSageConfig(
+            model=ScriptedModel("The user had replicas checked; all were healthy."),
+            budget=BudgetConfig(
+                target=DEMO_BUDGET,
+                summary=DEMO_BUDGET,
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 9), keep=("messages", 4)),
+            propagate_errors=adapter.propagated_errors,
+        )
     ) as summarizer:
         for index in range(1, 5):
             history += tool_turn(index)
-            result = await summarizer.summarize(adapter.to_messages(history), thread_id="replicas")
-            if result is not None:
+            result = await summarizer.summarize(
+                SummarizationRequest(messages=adapter.to_messages(history), thread_id="replicas")
+            )
+            if result.event is not None:
                 history = adapter.from_messages(result.messages)
                 event = result.event
                 print(

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import logging
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from parsefabric import ParseContext
+from parsefabric import BatchParseRequest, ParseContext, ParseInput
 
 from contextsage._pipeline.models import (
     SUMMARY_ROLE,
@@ -25,9 +26,13 @@ if TYPE_CHECKING:
     import re
     from collections.abc import Mapping, Sequence
 
-    from parsefabric import Aggregate, ParsedEvent, ParseEngine, Parser
+    from parsefabric import Aggregate, ParsedEvent, ParseEngine, Parser, ParseResult
 
     from contextsage.messages import Message
+
+from contextsage.errors import ReductionError
+
+logger = logging.getLogger("contextsage")
 
 _MIXED_CONTENT = "mixed-content"
 _PARSER_KINDS: Mapping[str, str] = {
@@ -213,8 +218,8 @@ class Decomposer:
     Every message is parsed independently with the configured parsefabric
     parser, up to ``max_concurrency`` at a time. Consecutive lines of the same
     kind form one unit; each JSON document and each fenced block is its own
-    unit; blank lines join the unit before them. A message that cannot be
-    parsed becomes a single text unit.
+    unit; blank lines join the unit before them. Parser failures surface
+    rather than silently discarding parse issues.
 
     Args:
         parser: The parsefabric parser for message text.
@@ -242,33 +247,62 @@ class Decomposer:
         indexed = [
             (index, message) for index, message in enumerate(messages) if message.content.strip()
         ]
-        limit = asyncio.Semaphore(self._max_concurrency)
+        concurrency = self._max_concurrency
+        if concurrency > 1 and not self._parser.capabilities.parallel_safe:
+            logger.warning(
+                "contextsage is parsing sequentially because a parser is not parallel-safe"
+            )
+            concurrency = 1
+        results = await self._engine.parse_batch(
+            BatchParseRequest(
+                parser=self._parser,
+                inputs=(
+                    ParseInput(message.content, ParseContext(source_id=f"message-{index}"))
+                    for index, message in indexed
+                ),
+                max_concurrency=concurrency,
+            )
+        )
+        return await asyncio.to_thread(self._decompose_results, indexed, results)
 
-        async def one(index: int, message: Message) -> list[Unit]:
-            async with limit:
-                return await self._decompose_message(index, message)
+    def _decompose_results(
+        self, indexed: Sequence[tuple[int, Message]], results: Sequence[ParseResult]
+    ) -> tuple[Unit, ...]:
+        return tuple(
+            unit
+            for (index, message), result in zip(indexed, results, strict=True)
+            for unit in self._decompose_message(index, message, result)
+        )
 
-        async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(one(index, message)) for index, message in indexed]
-        return tuple(unit for task in tasks for unit in task.result())
-
-    async def _decompose_message(self, index: int, message: Message) -> list[Unit]:
+    def _decompose_message(self, index: int, message: Message, result: ParseResult) -> list[Unit]:
         text = message.content
         lines = text.splitlines(keepends=True)
-        result = await self._engine.parse(
-            self._parser,
-            text,
-            ParseContext(source_id=f"message-{index}"),
-            continue_on_error=True,
-        )
-        if result.events:
+        unparsed_json = [
+            event
+            for event in result.events
+            if event.event_type == "unparsed"
+            and event.evidence is not None
+            and event.evidence.parser_name == "json"
+            and event.evidence.pattern_name == "contextsage-json"
+        ]
+        if result.errors:
+            if len(unparsed_json) != len(result.errors) or any(
+                issue.error_type != "ParseError" for issue in result.errors
+            ):
+                raise ReductionError(f"content parser reported {len(result.errors)} issue(s)")
+            logger.warning(
+                "contextsage could not parse a JSON candidate; preserving its message verbatim"
+            )
+            segments = [_Segment(0, len(lines) - 1, Kind.UNPARSED)]
+            severities = [None] * len(lines)
+        elif result.events:
             classified = _classify(lines, result.events)
             segments = _segments(lines, classified)
             severities = classified.severities
         else:
             segments = [_Segment(0, len(lines) - 1, Kind.TEXT)]
             severities = [None] * len(lines)
-        key = message.id or f"message-{index}"
+        key = f"message-{index}"
         role = SUMMARY_ROLE if message.is_summary else message.role
         units: list[Unit] = []
         for position, segment in enumerate(segments):

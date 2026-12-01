@@ -9,9 +9,9 @@ instead of hiding them:
   any parsefabric ``Tokenizer``; `ParsingOptions` takes a JSON codec, a code
   detector, a parser registry, a lifecycle ``ObservabilitySink`` and an
   ``ExecutionBackend``.
-- agxai records summary provenance. `create_agxai_runtime` takes the
-  identity, a ``ProvenanceStore``, an ``ObservabilityProvider``, a
-  ``CapturePolicy``, and every other agxai extension point.
+- agxai records summary provenance. Its ``XAIRuntime`` accepts the identity
+  and registers a ``ProvenanceStore``, ``ObservabilityProvider``,
+  ``CapturePolicy``, and other agxai extension points.
 
 Every component below is a subclass of the downstream package's abstract base
 class, and none of them changes what ContextSage does with the history.
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, override
 
 from _shared import DEMO_BUDGET, ScriptedModel
 from agxai import (
@@ -30,6 +30,8 @@ from agxai import (
     InMemoryProvenanceStore,
     ObservabilityProvider,
     PolicyDecision,
+    ProvenanceStore,
+    XAIRuntime,
 )
 from parsefabric import StrictJSONCodec
 from parsefabric.compression import Tokenizer
@@ -37,19 +39,23 @@ from parsefabric.execution import AsyncExecutionBackend
 from parsefabric.observability import ObservabilitySink
 
 from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
+    LineageQuery,
     Message,
     ParsingOptions,
+    ReductionConfig,
+    SummarizationRequest,
     TokenizerTokenCounter,
     ToolCall,
-    create_agxai_runtime,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from agxai import Execution, ProvenanceLink
     from agxai.core import CanonicalEvent
+    from parsefabric import ParseRequest, ParseResult
     from parsefabric.observability import LifecycleEvent
 
 
@@ -69,9 +75,9 @@ class InlineBackend(AsyncExecutionBackend):
         self.calls = 0
 
     @override
-    async def run(self, function: Callable[..., Any], /, *args: object, **kwargs: object) -> Any:
+    async def execute(self, request: ParseRequest) -> ParseResult:
         self.calls += 1
-        return await super().run(function, *args, **kwargs)
+        return await super().execute(request)
 
     @override
     async def shutdown(self) -> None:
@@ -148,40 +154,50 @@ async def main() -> None:
     store = CountingStore()
     capture = AuditedCapture()
     observability = EventCounter()
-    runtime = create_agxai_runtime(
+    runtime = XAIRuntime(
         application_id="fulfilment",
         tenant_id="acme",
         graph_id="support-agent",
-        store=store,
-        capture_policy=capture,
-        observability=observability,
     )
+    runtime.register(ProvenanceStore, store)
+    runtime.register(CapturePolicy, capture)
+    runtime.register(ObservabilityProvider, observability)
     try:
         async with ContextSummarizer(
-            ScriptedModel("ORD-3101 is waiting for a carrier slot."),
-            target_budget=DEMO_BUDGET,
-            summary_budget=DEMO_BUDGET,
-            trigger=("messages", 5),
-            keep=("messages", 2),
-            token_counter=TokenizerTokenCounter(WordTokenizer(), tokens_per_message=1),
-            parsing=ParsingOptions(
-                json_codec=StrictJSONCodec(),
-                sink=lifecycle,
-                backend=backend,
-                max_concurrency=2,
-            ),
-            runtime=runtime,
+            ContextSageConfig(
+                model=ScriptedModel("ORD-3101 is waiting for a carrier slot."),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(WordTokenizer(), tokens_per_message=1),
+                    summary_counter=TokenizerTokenCounter(WordTokenizer(), tokens_per_message=1),
+                ),
+                reduction=ReductionConfig(trigger=("messages", 5), keep=("messages", 2)),
+                analysis=AnalysisConfig(
+                    parsing=ParsingOptions(
+                        json_codec=StrictJSONCodec(),
+                        sink=lifecycle,
+                        backend=backend,
+                        max_concurrency=2,
+                    )
+                ),
+                runtime=runtime,
+            )
         ) as summarizer:
             # Inside an agxai run (as in an agxai-instrumented agent), the summary
             # is also recorded as a memory write that passes the capture policy
             # and reaches the observability provider.
             run = await runtime.start_run({"configurable": {"thread_id": "ticket-88"}})
             with runtime.activate_run(run):
-                result = await summarizer.summarize(HISTORY, thread_id="ticket-88")
+                result = await summarizer.summarize(
+                    SummarizationRequest(messages=HISTORY, thread_id="ticket-88")
+                )
             await runtime.finish_run(run)
-            if result is None or result.event.summary_id is None:
+            if result.event is None or result.event.summary_id is None:
                 raise SystemExit("The history did not trigger summarization.")
-            links = await summarizer.lineage(result.event.summary_id, thread_id="ticket-88")
+            links = await summarizer.lineage(
+                LineageQuery(summary_id=result.event.summary_id, thread_id="ticket-88")
+            )
     finally:
         await runtime.close()
         await backend.shutdown()

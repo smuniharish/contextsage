@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from contextsage._pipeline.lineage import summary_message
-from contextsage._pipeline.validation import SEPARATOR, canonical, is_stated
+from contextsage._pipeline.validation import canonical, is_stated
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -21,19 +21,44 @@ def _concise(facts: Sequence[Fact]) -> list[Fact]:
     Longer statements are considered first, so a correction sentence absorbs
     the identifier it mentions rather than the other way round.
     """
-    stated = ""
+    stated: list[str] = []
     kept: set[Fact] = set()
     for fact in sorted(facts, key=lambda fact: len(fact.statement), reverse=True):
-        if not is_stated(fact, stated):
+        if not any(is_stated(fact, statement) for statement in stated):
             kept.add(fact)
-            stated = f"{stated}{SEPARATOR}{canonical(fact.statement)}"
+            stated.append(canonical(fact.statement))
     return [fact for fact in facts if fact in kept]
 
 
 def facts_block(facts: Sequence[Fact]) -> str:
     """Render facts as a bulleted section, stating each fact once."""
-    bullets = "\n".join(f"- {fact.statement}" for fact in _concise(facts))
-    return f"{FACTS_HEADING}\n{bullets}"
+    return f"{FACTS_HEADING}\n{_bullets(facts)}"
+
+
+def _bullets(facts: Sequence[Fact]) -> str:
+    return "\n".join(f"- {fact.statement}" for fact in _concise(facts))
+
+
+def _with_facts(message: Message, facts: Sequence[Fact]) -> str:
+    """Append the facts to the message's facts section, adding one if it has none.
+
+    A new section is appended when merging would move a protected span.
+    """
+    content = message.content
+    appended = f"{content}\n\n{facts_block(facts)}"
+    start = content.rfind(FACTS_HEADING)
+    if start < 0:
+        return appended
+    lines = content[start:].split("\n")
+    end = 1
+    while end < len(lines) and lines[end].startswith("- "):
+        end += 1
+    section = "\n".join([*lines[:end], _bullets(facts)])
+    insert_at = start + len("\n".join(lines[:end]))
+    if any(span.end > insert_at for span in message.protected_spans):
+        return appended
+    rest = "\n".join(lines[end:])
+    return content[:start] + section + (f"\n{rest}" if end < len(lines) else "")
 
 
 def _insert_after_system(
@@ -57,6 +82,6 @@ def restate(messages: Sequence[Message], facts: Sequence[Fact]) -> list[Message]
     """
     for index, message in enumerate(messages):
         if message.is_summary and message.rewritable:
-            updated = message.with_content(f"{message.content}\n\n{facts_block(facts)}")
+            updated = message.with_content(_with_facts(message, facts))
             return [*messages[:index], updated, *messages[index + 1 :]]
     return _insert_after_system(messages, summary_message(facts_block(facts)))[0]

@@ -11,36 +11,7 @@ This page is generated from the source by `scripts/generate_api_reference.py`.
 
 ```python
 class ContextSummarizer:
-    def __init__(
-        self,
-        model: LanguageModel,
-        *,
-        trigger: TriggerSpec | None = None,
-        keep: ContextSize | None = None,
-        adaptive_keep: bool | None = None,
-        policy: PreservationPolicy | None = None,
-        target_budget: ModelBudget | None = None,
-        maximum_context_tokens: int | None = None,
-        reserved_output_tokens: int = 4_000,
-        safety_margin: float = 0.10,
-        summarization_overhead_tokens: int = 2_000,
-        summary_budget: ModelBudget | None = None,
-        same_model_budget: bool = False,
-        token_counter: TokenCounter | None = None,
-        summary_token_counter: TokenCounter | None = None,
-        strategy: ReductionStrategy | None = None,
-        max_chunk_tokens: int | None = None,
-        max_model_calls: int = 1024,
-        max_concurrency: int = 1,
-        protected_texts: Sequence[str] = (),
-        identifier_patterns: Sequence[re.Pattern[str]] | None = None,
-        validation_enabled: bool = True,
-        summary_prompt: str = DEFAULT_SUMMARY_PROMPT,
-        parsing: ParsingOptions | None = None,
-        sink: EventSink | None = None,
-        runtime: XAIRuntime | None = None,
-        propagate_errors: Sequence[type[BaseException]] = (),
-    ) -> None: ...
+    def __init__(self, config: ContextSageConfig) -> None: ...
 ```
 
 Information-aware summarization of an agent's message history.
@@ -59,73 +30,9 @@ framework: convert native messages with a [`contextsage.FrameworkAdapter`](#cont
 or use a ready-made integration such as
 ``contextsage.integrations.langchain``.
 
-**Example**
-
-```python
-from contextsage import ContextSummarizer, ModelBudget
-
-budget = ModelBudget(128_000)
-async with ContextSummarizer(
-    model, target_budget=budget, summary_budget=budget
-) as summarizer:
-    result = await summarizer.summarize(history, thread_id="thread-1")
-    if result is not None:
-        history = list(result.messages)
-```
-
 **Arguments**
 
-- `model`: The parsefabric ``LanguageModel`` that writes summaries.
-- `trigger`: When to summarize: ``("tokens", n)``, ``("messages", n)``,
-  ``("fraction", f)``, a clause such as
-  ``{"tokens": 4000, "messages": 10}`` whose conditions must all
-  hold, or a list in which any item may hold. ``None`` (the default)
-  summarizes when the history no longer fits the target budget.
-  Actual overflow is handled even if another trigger has not fired.
-- `keep`: Recent history to keep verbatim as ``("messages", n)``,
-  ``("tokens", n)`` or ``("fraction", f)``. When omitted, up to 20
-  recent messages are kept and the window may shrink on overflow.
-- `adaptive_keep`: Allow the configured keep window to shrink on overflow.
-  Defaults to true only when ``keep`` is omitted.
-- `policy`: How readily content is compacted. Defaults to
-  [`contextsage.BalancedPolicy`](#contextsage.BalancedPolicy).
-- `target_budget`: The actual downstream model's input or context budget.
-- `maximum_context_tokens`: A combined target-model context window, as an
-  alternative to ``target_budget``.
-- `reserved_output_tokens`: Tokens kept free for the model's response.
-- `safety_margin`: Fraction of the context window held back as a buffer.
-- `summarization_overhead_tokens`: Input overhead outside the counted
-  history, such as provider framing and tool schemas.
-- `summary_budget`: The summary model's own input or context budget,
-  required before a summary call unless ``same_model_budget`` is set.
-- `same_model_budget`: Explicitly use the target budget for the summary
-  model as well.
-- `token_counter`: Counts the tokens of messages. Defaults to
-  [`contextsage.TokenizerTokenCounter`](#contextsage.TokenizerTokenCounter).
-- `summary_token_counter`: Counts the summary model's complete requests.
-  Defaults to ``token_counter``.
-- `strategy`: Reduction strategy; defaults to `SequentialReduction`.
-- `max_chunk_tokens`: Optional maximum tokens in a source chunk.
-- `max_model_calls`: Maximum summary-model calls per reduction.
-- `max_concurrency`: Maximum concurrent model calls per reduction.
-- `protected_texts`: Exact strings that must remain in the history.
-- `identifier_patterns`: Regular expressions for identifiers that must
-  survive summarization. Replaces
-  [`contextsage.DEFAULT_IDENTIFIER_PATTERNS`](#contextsage.DEFAULT_IDENTIFIER_PATTERNS); pass
-  ``[*DEFAULT_IDENTIFIER_PATTERNS, re.compile(...)]`` to extend them.
-- `validation_enabled`: Verify the rewritten history and restate missing
-  facts.
-- `summary_prompt`: Prompt for the summary model, with a ``{messages}``
-  placeholder for the transcript being summarized.
-- `parsing`: How message text is parsed; see [`contextsage.ParsingOptions`](#contextsage.ParsingOptions).
-- `sink`: Receives a [`contextsage.SummarizationEvent`](#contextsage.SummarizationEvent) for each rewrite.
-  Defaults to [`contextsage.LoggingEventSink`](#contextsage.LoggingEventSink).
-- `runtime`: The agxai runtime whose ``ProvenanceStore`` and identity
-  record summary lineage. Build one with
-  [`contextsage.create_agxai_runtime`](#contextsage.create_agxai_runtime). Defaults to a runtime with an
-  in-memory store, which keeps links until the process exits.
-- `propagate_errors`: Summary-model exception types to re-raise unchanged,
-  such as a framework's control-flow exceptions.
+- `config`: Validated model, budget, reduction, analysis and resource settings.
 
 **Raises**
 
@@ -166,9 +73,8 @@ async def prepare(self) -> None: ...
 
 Load parsing resources, such as tree-sitter grammars, now.
 
-`summarize` loads them on first use and, if the grammars cannot be
-loaded, continues without code detection. Call `prepare` at start-up
-to fail fast instead.
+`summarize` loads them on first use. Call `prepare` at start-up to
+detect unavailable parsing resources before processing requests.
 
 **Raises**
 
@@ -177,46 +83,27 @@ to fail fast instead.
 #### `ContextSummarizer.summarize` { #contextsage.ContextSummarizer.summarize }
 
 ```python
-async def summarize(
-    self,
-    messages: Sequence[Message],
-    *,
-    thread_id: str | None = None,
-    graph_id: str | None = None,
-    protected_texts: Sequence[str] = (),
-) -> SummarizationResult | None: ...
+async def summarize(self, request: SummarizationRequest) -> SummarizationResult: ...
 ```
 
-Summarize ``messages`` if the trigger fires.
+Summarize the request's history if the trigger fires.
 
 **Arguments**
 
-- `messages`: The full message history, oldest first.
-- `thread_id`: The conversation the history belongs to. Provenance is
-  scoped by it, so pass the same value to `lineage`.
-- `graph_id`: The agent graph, recorded with provenance links.
-  Defaults to the runtime's ``graph_id``.
-- `protected_texts`: Additional exact strings present in this history
-  that must survive reduction.
+- `request`: History, provenance scope and additional exact protections.
 
 **Returns**
 
-The rewritten history, or ``None`` when it is left unchanged.
+The complete history and an event when it was rewritten.
 
 **Raises**
 
-- `TypeError`: If an item of ``messages`` is not a [`contextsage.Message`](#contextsage.Message).
 - `ContextSageError`: If the summarizer is closed or safe reduction fails.
 
 #### `ContextSummarizer.lineage` { #contextsage.ContextSummarizer.lineage }
 
 ```python
-async def lineage(
-    self,
-    summary_id: str,
-    *,
-    thread_id: str | None = None,
-) -> tuple[ProvenanceLink, ...]: ...
+async def lineage(self, request: LineageQuery) -> tuple[ProvenanceLink, ...]: ...
 ```
 
 Return the provenance of a summary, nearest links first.
@@ -226,9 +113,7 @@ to the original messages.
 
 **Arguments**
 
-- `summary_id`: ID of a summary message, also reported as
-  `contextsage.SummarizationEvent.summary_id`.
-- `thread_id`: The thread passed to `summarize`.
+- `request`: Summary ID and the thread passed to `summarize`.
 
 **Returns**
 
@@ -237,7 +122,7 @@ The ``derived_from`` links, each from a source to what it became.
 #### `ContextSummarizer.delete_lineage` { #contextsage.ContextSummarizer.delete_lineage }
 
 ```python
-async def delete_lineage(self, *, thread_id: str | None = None) -> int: ...
+async def delete_lineage(self, request: LineageDeletion) -> int: ...
 ```
 
 Delete the provenance recorded for a conversation thread.
@@ -249,7 +134,7 @@ itself are kept.
 
 **Arguments**
 
-- `thread_id`: The thread passed to `summarize`.
+- `request`: The thread passed to `summarize`.
 
 **Returns**
 
@@ -265,7 +150,8 @@ Flush the sink and release what the summarizer created.
 
 The default sink, worker thread and agxai runtime are closed; a sink,
 backend or runtime you passed in is flushed at most, never closed.
-Idempotent.
+Rejects new operations and waits for existing operations before
+releasing resources. Concurrent calls share the same close operation.
 
 ### `SummarizationResult` { #contextsage.SummarizationResult }
 
@@ -273,7 +159,7 @@ Idempotent.
 @dataclass(frozen=True, slots=True)
 class SummarizationResult:
     messages: tuple[Message, ...]
-    event: SummarizationEvent
+    event: SummarizationEvent | None
 ```
 
 The rewritten history and the event describing the rewrite.
@@ -282,7 +168,17 @@ The rewritten history and the event describing the rewrite.
 
 - `messages`: The history to use from now on. It replaces the whole input
   history, including any leading system messages, which are kept.
-- `event`: Counts, ratios and statuses of the rewrite.
+- `event`: Counts, ratios and statuses of the rewrite, or ``None`` when
+  no rewrite was needed.
+
+#### `SummarizationResult.changed` { #contextsage.SummarizationResult.changed }
+
+```python
+@property
+def changed(self) -> bool: ...
+```
+
+Whether the input history was rewritten.
 
 ## Message model
 
@@ -325,7 +221,7 @@ One message of an agent's history.
 
 **Raises**
 
-- `ValueError`: If ``role`` is unknown or ``content`` is not a string.
+- `ConfigurationError`: If ``role`` is unknown or ``content`` is not a string.
 
 #### `Message.is_summary` { #contextsage.Message.is_summary }
 
@@ -438,16 +334,12 @@ metadata and read it back with `from_dict`.
 def from_dict(cls, record: object, *, summary_id: str) -> SummaryLineage: ...
 ```
 
-Read a lineage record written by `to_dict`, tolerating damage.
-
-Malformed identity, ancestry and fact fields are tolerated. Invalid
-protected-text requirements raise instead of silently dropping them.
+Read and validate a lineage record written by `to_dict`.
 
 **Arguments**
 
 - `record`: The stored record, of any type.
-- `summary_id`: The ID of the message the record belongs to, used when
-  the record does not name one.
+- `summary_id`: The ID of the message the record belongs to, if known.
 
 **Returns**
 
@@ -455,7 +347,7 @@ The lineage.
 
 **Raises**
 
-- `ValueError`: If the protected-text requirements are malformed.
+- `ConfigurationError`: If a lineage field is missing, malformed, or inconsistent.
 
 ### `Role` { #contextsage.Role }
 
@@ -907,6 +799,102 @@ Importance cut-offs that map a content unit to a preservation level.
 
 ## Configuration and events
 
+### `ContextSageConfig` { #contextsage.ContextSageConfig }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ContextSageConfig:
+    model: LanguageModel
+    budget: BudgetConfig
+    reduction: ReductionConfig = field(default_factory=ReductionConfig)
+    analysis: AnalysisConfig = field(default_factory=AnalysisConfig)
+    sink: EventSink | None = None
+    runtime: XAIRuntime | None = None
+    propagate_errors: Sequence[type[BaseException]] = ()
+```
+
+Long-lived model, budget, analysis, reduction and observability configuration.
+
+### `BudgetConfig` { #contextsage.BudgetConfig }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BudgetConfig:
+    target: ModelBudget
+    summary: ModelBudget
+    target_counter: TokenCounter
+    summary_counter: TokenCounter
+```
+
+The target and summary model budgets and their respective token counters.
+
+Both counters must reflect the actual models. Account for tool definitions,
+provider framing, reserved output, and any uncounted prompts in each budget.
+
+### `ReductionConfig` { #contextsage.ReductionConfig }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReductionConfig:
+    trigger: TriggerSpec | None = None
+    keep: ContextSize | None = None
+    adaptive_keep: bool | None = None
+    strategy: ReductionStrategy = field(default_factory=SequentialReduction)
+    max_chunk_tokens: int | None = None
+    max_model_calls: int = 1024
+    max_concurrency: int = 1
+    protected_texts: Sequence[str] = ()
+    summary_prompt: str = DEFAULT_SUMMARY_PROMPT
+```
+
+Trigger, retention, strategy, protection and work limits for reduction.
+
+### `AnalysisConfig` { #contextsage.AnalysisConfig }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AnalysisConfig:
+    policy: PreservationPolicy = field(default_factory=BalancedPolicy)
+    parsing: ParsingOptions = field(default_factory=ParsingOptions)
+    identifier_patterns: Sequence[re.Pattern[str]] = DEFAULT_IDENTIFIER_PATTERNS
+```
+
+Parser, preservation policy and identifier recognition for content analysis.
+
+### `SummarizationRequest` { #contextsage.SummarizationRequest }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SummarizationRequest:
+    messages: Sequence[Message]
+    thread_id: str | None = None
+    graph_id: str | None = None
+    protected_texts: Sequence[str] = ()
+```
+
+One history and its per-invocation provenance scope and exact protections.
+
+### `LineageQuery` { #contextsage.LineageQuery }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LineageQuery:
+    summary_id: str
+    thread_id: str | None = None
+```
+
+Identify a summary and conversation for a lineage query.
+
+### `LineageDeletion` { #contextsage.LineageDeletion }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LineageDeletion:
+    thread_id: str | None
+```
+
+Identify the conversation whose stored lineage should be removed.
+
 ### `ParsingOptions` { #contextsage.ParsingOptions }
 
 ```python
@@ -1096,7 +1084,7 @@ Every field, with ``content_kinds`` copied.
 ### `ValidationStatus` { #contextsage.ValidationStatus }
 
 ```python
-type ValidationStatus = Literal["passed", "failed_recovered", "disabled"]
+type ValidationStatus = Literal["passed", "failed_recovered"]
 ```
 
 Outcome of checking the rewritten history.
@@ -1105,8 +1093,6 @@ Outcome of checking the rewritten history.
   follows its tool call. Compaction alone always passes, because it never
   removes must-preserve content.
 - ``failed_recovered``: facts were missing and ContextSage restated them.
-- ``disabled``: validation is turned off (``validation_enabled=False``).
-  Budget, tool-structure and explicit exact-text checks remain enabled.
 
 ### `RecoveryStatus` { #contextsage.RecoveryStatus }
 
@@ -1116,7 +1102,7 @@ type RecoveryStatus = Literal["none_needed", "restated_facts"]
 
 What ContextSage did after successful validation.
 
-- ``none_needed``: nothing was missing, or validation is disabled.
+- ``none_needed``: nothing was missing.
 - ``restated_facts``: missing facts were added verbatim to the summary message.
 
 ### `DEFAULT_IDENTIFIER_PATTERNS` { #contextsage.DEFAULT_IDENTIFIER_PATTERNS }
@@ -1125,8 +1111,7 @@ What ContextSage did after successful validation.
 DEFAULT_IDENTIFIER_PATTERNS: tuple[re.Pattern[str], ...]
 ```
 
-Built-in identifier formats: UUIDs, ``ABC-123`` keys, ``request_id=...``
-assignments and phrases such as ``customer 456``.
+Built-in identifiers, key-value ID assignments, source URLs and numbered entities.
 
 ### `DEFAULT_SUMMARY_PROMPT` { #contextsage.DEFAULT_SUMMARY_PROMPT }
 
@@ -1307,7 +1292,7 @@ SDK and the OTLP exporter. Spans are recorded by the engine itself.
 - `meter`: Meter to create the instruments on. Defaults to
   ``metrics.get_meter("contextsage")``.
 
-## Errors and agxai
+## Errors
 
 ### `ContextSageError` { #contextsage.ContextSageError }
 
@@ -1323,10 +1308,10 @@ Base class for every error raised by ContextSage.
 class ConfigurationError(ContextSageError, ValueError): ...
 ```
 
-The middleware configuration is invalid or its resources are unavailable.
+Configuration, input or a required resource is invalid or unavailable.
 
-Raised by [`contextsage.ContextSummarizer`](#contextsage.ContextSummarizer) or an integration for invalid
-arguments, and when parsing resources cannot be loaded during preparation.
+Raised for invalid configuration, requests and message models, and when
+parsing resources cannot be loaded during preparation.
 
 ### `ReductionError` { #contextsage.ReductionError }
 
@@ -1335,62 +1320,6 @@ class ReductionError(ContextSageError): ...
 ```
 
 Context reduction could not safely satisfy its configured constraints.
-
-### `create_agxai_runtime` { #contextsage.create_agxai_runtime }
-
-```python
-def create_agxai_runtime(
-    *,
-    config: XAIConfig | None = None,
-    registry: Registry | None = None,
-    application_id: str = "contextsage",
-    tenant_id: str = "default",
-    graph_id: str = "agent",
-    plugins: Sequence[XAIPlugin] = (),
-    custom_state_capture: Callable[[Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]] | None = None,
-    store: ProvenanceStore | None = None,
-    observability: ObservabilityProvider | None = None,
-    attribution: AttributionEngine | None = None,
-    explanation: ExplanationEngine | None = None,
-    policy: PolicyProvider | None = None,
-    capture_policy: CapturePolicy | None = None,
-) -> XAIRuntime: ...
-```
-
-Build an ``agxai.XAIRuntime`` with any of its components replaced.
-
-Every agxai extension point can be supplied here: the runtime settings and
-identity, plugins, custom state capture, and each registered capability.
-A capability left as ``None`` keeps the provider already in ``registry``,
-or agxai's default. Pass the runtime to
-``ContextSummarizer(runtime=...)``; share it with your agent's agxai
-instrumentation so summaries appear in the same provenance graph.
-
-**Arguments**
-
-- `config`: ``agxai.XAIConfig`` capture, failure and concurrency settings.
-- `registry`: An ``agxai.Registry`` to share providers between runtimes.
-- `application_id`: Application identifier of recorded links and runs.
-- `tenant_id`: Tenant identifier of recorded links and runs.
-- `graph_id`: Graph identifier of recorded links and runs.
-- `plugins`: ``agxai.XAIPlugin`` instances that receive semantic artifacts.
-- `custom_state_capture`: The state capture function agxai requires for
-  ``CaptureMode.CUSTOM``.
-- `store`: The ``agxai.ProvenanceStore`` that records summary lineage.
-- `observability`: The ``agxai.ObservabilityProvider`` canonical events go to.
-- `attribution`: The ``agxai.AttributionEngine`` that scores decisions.
-- `explanation`: The ``agxai.ExplanationEngine`` that renders explanations.
-- `policy`: The ``agxai.PolicyProvider`` that filters explanations by audience.
-- `capture_policy`: The ``agxai.CapturePolicy`` that gates captured events.
-
-**Returns**
-
-The configured runtime.
-
-**Raises**
-
-- `ConfigurationError`: If a component is not an instance of its agxai
-  base class, or agxai rejects the configuration.
 
 ## Optional LangChain integration
 
@@ -1403,36 +1332,7 @@ Install `contextsage[langchain]` to import
 class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, Any]):
     transformers = (InternalCallTransformer,)
 
-    def __init__(
-        self,
-        model: str | BaseChatModel,
-        *,
-        trigger: TriggerSpec | None = None,
-        keep: ContextSize | None = None,
-        adaptive_keep: bool | None = None,
-        policy: PreservationPolicy | None = None,
-        target_budget: ModelBudget | None = None,
-        maximum_context_tokens: int | None = None,
-        reserved_output_tokens: int = 4_000,
-        safety_margin: float = 0.10,
-        summarization_overhead_tokens: int = 2_000,
-        summary_budget: ModelBudget | None = None,
-        same_model_budget: bool = False,
-        token_counter: TokenCounter | None = None,
-        summary_token_counter: TokenCounter | None = None,
-        strategy: ReductionStrategy | None = None,
-        max_chunk_tokens: int | None = None,
-        max_model_calls: int = 1024,
-        max_concurrency: int = 1,
-        protected_texts: Sequence[str] = (),
-        identifier_patterns: Sequence[re.Pattern[str]] | None = None,
-        validation_enabled: bool = True,
-        summary_prompt: str = DEFAULT_SUMMARY_PROMPT,
-        parsing: ParsingOptions | None = None,
-        sink: EventSink | None = None,
-        runtime: XAIRuntime | None = None,
-        adapter: LangChainAdapter | None = None,
-    ) -> None: ...
+    def __init__(self, config: LangChainMiddlewareConfig) -> None: ...
 ```
 
 Information-aware replacement for LangChain's ``SummarizationMiddleware``.
@@ -1441,41 +1341,9 @@ Before each model call, the middleware runs a [`contextsage.ContextSummarizer`](
 on the agent's messages and, when it rewrites them, replaces the history
 in the agent state. Provenance is scoped by the LangGraph thread ID.
 
-**Example**
-
-```python
-from langchain.agents import create_agent
-
-from contextsage import ModelBudget
-from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
-
-agent = create_agent(
-    model="openai:gpt-5",
-    tools=tools,
-    middleware=[
-        IntelligentSummarizationMiddleware(
-            "openai:gpt-5-mini",
-            target_budget=ModelBudget(128_000),
-            summary_budget=ModelBudget(64_000),
-            trigger=("tokens", 100_000),
-            keep=("messages", 20),
-        )
-    ],
-)
-```
-
 **Arguments**
 
-- `model`: Chat model, or ``init_chat_model`` identifier, that writes
-  summaries.
-- `target_budget`: The actual agent model's input or context budget.
-- `maximum_context_tokens`: The agent model's combined context window, as
-  an alternative to ``target_budget``.
-- `summary_budget`: The summary model's budget. When omitted, a valid
-  ``max_input_tokens`` in the summary model's profile is used.
-- `token_counter`: Counts tokens. Defaults to `LangChainTokenCounter`.
-- `adapter`: Converts LangChain messages. Defaults to `LangChainAdapter`.
-Every other argument is passed to [`contextsage.ContextSummarizer`](#contextsage.ContextSummarizer).
+- `config`: Engine configuration and optional LangChain message adapter.
 
 **Raises**
 
@@ -1498,12 +1366,7 @@ The engine that rewrites the history.
 #### `IntelligentSummarizationMiddleware.alineage` { #contextsage.integrations.langchain.IntelligentSummarizationMiddleware.alineage }
 
 ```python
-async def alineage(
-    self,
-    summary_id: str,
-    *,
-    thread_id: str | None = None,
-) -> tuple[ProvenanceLink, ...]: ...
+async def alineage(self, request: LineageQuery) -> tuple[ProvenanceLink, ...]: ...
 ```
 
 Return the provenance of a summary; see [`contextsage.ContextSummarizer.lineage`](#contextsage.ContextSummarizer.lineage).
@@ -1511,7 +1374,7 @@ Return the provenance of a summary; see [`contextsage.ContextSummarizer.lineage`
 #### `IntelligentSummarizationMiddleware.adelete_lineage` { #contextsage.integrations.langchain.IntelligentSummarizationMiddleware.adelete_lineage }
 
 ```python
-async def adelete_lineage(self, *, thread_id: str | None = None) -> int: ...
+async def adelete_lineage(self, request: LineageDeletion) -> int: ...
 ```
 
 Delete a thread's provenance; see [`contextsage.ContextSummarizer.delete_lineage`](#contextsage.ContextSummarizer.delete_lineage).
@@ -1525,6 +1388,7 @@ async def aclose(self) -> None: ...
 Release the summarizer's resources; see [`contextsage.ContextSummarizer.aclose`](#contextsage.ContextSummarizer.aclose).
 
 Also stops the event loop thread used by the synchronous hook.
+Cancellation is propagated after cleanup has finished.
 
 #### `IntelligentSummarizationMiddleware.abefore_model` { #contextsage.integrations.langchain.IntelligentSummarizationMiddleware.abefore_model }
 
@@ -1555,6 +1419,17 @@ def before_model(
 Synchronous counterpart of `abefore_model`, for ``agent.invoke``.
 
 The work runs on a private event loop thread; prefer ``agent.ainvoke``.
+
+### `LangChainMiddlewareConfig` { #contextsage.integrations.langchain.LangChainMiddlewareConfig }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LangChainMiddlewareConfig:
+    context: ContextSageConfig
+    adapter: LangChainAdapter | None = None
+```
+
+ContextSage configuration and the LangChain message adapter.
 
 ### `LangChainAdapter` { #contextsage.integrations.langchain.LangChainAdapter }
 

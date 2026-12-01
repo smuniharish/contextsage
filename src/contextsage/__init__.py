@@ -15,6 +15,15 @@ from importlib.metadata import PackageNotFoundError, version
 
 from contextsage._pipeline.signals import DEFAULT_IDENTIFIER_PATTERNS
 from contextsage._pipeline.summary import DEFAULT_SUMMARY_PROMPT
+from contextsage.config import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
+    LineageDeletion,
+    LineageQuery,
+    ReductionConfig,
+    SummarizationRequest,
+)
 from contextsage.contracts import (
     EventSink,
     FrameworkAdapter,
@@ -29,7 +38,6 @@ from contextsage.events import RecoveryStatus, SummarizationEvent, ValidationSta
 from contextsage.messages import Fact, Message, ProtectedSpan, Role, SummaryLineage, ToolCall
 from contextsage.parsing import ParsingOptions, default_patterns
 from contextsage.policies import BalancedPolicy, MaximumCompressionPolicy, MaximumPreservationPolicy
-from contextsage.provenance import create_agxai_runtime
 from contextsage.reduction import (
     GroupAssignment,
     GroupedReduction,
@@ -57,9 +65,12 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 __all__ = [
     "DEFAULT_IDENTIFIER_PATTERNS",
     "DEFAULT_SUMMARY_PROMPT",
+    "AnalysisConfig",
     "BalancedPolicy",
+    "BudgetConfig",
     "CompositeEventSink",
     "ConfigurationError",
+    "ContextSageConfig",
     "ContextSageError",
     "ContextSummarizer",
     "EventSink",
@@ -70,6 +81,8 @@ __all__ = [
     "GroupingPolicy",
     "HierarchicalReduction",
     "JSONCompaction",
+    "LineageDeletion",
+    "LineageQuery",
     "LoggingEventSink",
     "MaximumCompressionPolicy",
     "MaximumPreservationPolicy",
@@ -83,6 +96,7 @@ __all__ = [
     "ProtectedSpan",
     "RecoveryStatus",
     "ReductionChunk",
+    "ReductionConfig",
     "ReductionError",
     "ReductionPlan",
     "ReductionStrategy",
@@ -90,6 +104,7 @@ __all__ = [
     "SequentialReduction",
     "SourceRange",
     "SummarizationEvent",
+    "SummarizationRequest",
     "SummarizationResult",
     "SummaryLineage",
     "TokenCounter",
@@ -97,6 +112,5 @@ __all__ = [
     "ToolCall",
     "ValidationStatus",
     "__version__",
-    "create_agxai_runtime",
     "default_patterns",
 ]

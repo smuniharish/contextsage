@@ -25,11 +25,17 @@ from typing import TYPE_CHECKING, override
 from parsefabric import LanguageModel
 
 from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     Message,
     ModelBudget,
     ParsingOptions,
+    ReductionConfig,
     SummarizationEvent,
+    SummarizationRequest,
+    TokenizerTokenCounter,
     ToolCall,
 )
 
@@ -120,17 +126,22 @@ CASES = (
 
 
 async def _run(case: Case, history: list[Message]) -> SummarizationEvent:
-    parsing = ParsingOptions(code_detector=None) if not case.code_detection else None
+    parsing = ParsingOptions(code_detector=None) if not case.code_detection else ParsingOptions()
     async with ContextSummarizer(
-        ScriptedModel(),
-        target_budget=ModelBudget(128_000),
-        summary_budget=ModelBudget(128_000),
-        trigger=("messages", 4),
-        keep=("messages", 2),
-        parsing=parsing,
+        ContextSageConfig(
+            model=ScriptedModel(),
+            budget=BudgetConfig(
+                target=ModelBudget(128_000),
+                summary=ModelBudget(128_000),
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 4), keep=("messages", 2)),
+            analysis=AnalysisConfig(parsing=parsing),
+        )
     ) as summarizer:
-        result = await summarizer.summarize(history)
-    if result is None:
+        result = await summarizer.summarize(SummarizationRequest(messages=history))
+    if result.event is None:
         raise RuntimeError(f"{case.name} history did not trigger summarization")
     return result.event
 

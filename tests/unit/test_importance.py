@@ -88,7 +88,7 @@ async def test_identifiers_in_a_failing_message_are_in_failure_context():
 
 
 async def test_routine_logs_do_not_inherit_failure_context():
-    log = heartbeat_log(3).replace("processing queue", "request_id=r-1 retry after timeout")
+    log = heartbeat_log(3).replace("processing queue", "request_id=r-1 retry scheduled")
     decomposed = await units([tool(log + "ERROR boom\n", call="c", id="t")])
     scores = score(decomposed)
     assert "identifier_in_failure_context" not in scores[decomposed[0].unit_id].reasons

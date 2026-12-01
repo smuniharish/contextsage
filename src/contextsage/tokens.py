@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, override
 from parsefabric.compression import DEFAULT_TOKENIZER, Tokenizer
 
 from contextsage.contracts import TokenCounter
-from contextsage.errors import ConfigurationError
+from contextsage.errors import ConfigurationError, ReductionError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -23,6 +23,21 @@ def _positive(value: object, name: str, *, minimum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise ConfigurationError(f"{name} must be an integer >= {minimum}")
     return value
+
+
+def _token_count(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ReductionError("a token counter must return a non-negative integer")
+    return value
+
+
+class _CheckedTokenCounter(TokenCounter):
+    def __init__(self, counter: TokenCounter) -> None:
+        self._counter = counter
+
+    @override
+    async def count(self, messages: Sequence[Message]) -> int:
+        return _token_count(await self._counter.count(messages))
 
 
 class TokenizerTokenCounter(TokenCounter):
@@ -78,12 +93,12 @@ class TokenizerTokenCounter(TokenCounter):
     async def _count_one(self, message: Message) -> int:
         text = self._text(message)
         if self._cache_size == 0:
-            return await self._tokenizer.count(text) + self._overhead
+            return _token_count(await self._tokenizer.count(text)) + self._overhead
         cached = self._cache.get(text)
         if cached is not None:
             self._cache.move_to_end(text)
             return cached
-        tokens = await self._tokenizer.count(text) + self._overhead
+        tokens = _token_count(await self._tokenizer.count(text)) + self._overhead
         self._cache[text] = tokens
         if len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)

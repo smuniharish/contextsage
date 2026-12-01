@@ -1,28 +1,35 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, override
+from typing import TYPE_CHECKING, override
 
 import pytest
+from agxai import ProvenanceStore, XAIRuntime
 from parsefabric.builtins import CodeDetector
 from parsefabric.execution import AsyncExecutionBackend
 from parsefabric.models import Evidence, ParsedEvent
 
 from contextsage import (
-    ConfigurationError,
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     Message,
     ModelBudget,
     ParsingOptions,
+    ReductionConfig,
     ReductionError,
+    SummarizationRequest,
     TokenizerTokenCounter,
-    create_agxai_runtime,
 )
 from contextsage._pipeline.decomposition import _classify
 from contextsage._pipeline.lineage import summary_message
 from contextsage._pipeline.summary import transcript
 from contextsage._pipeline.window import cutoff, safe_cutoff
 from tests.support.builders import FakeModel, assistant, incident_history, tool, user
+
+if TYPE_CHECKING:
+    from parsefabric import ParseRequest, ParseResult
 
 COUNTER = TokenizerTokenCounter(tokens_per_message=0)
 
@@ -79,7 +86,7 @@ def test_overlapping_events_keep_the_first_kind_and_the_highest_severity():
 async def test_cancellation_is_never_swallowed():
     class Cancelled(AsyncExecutionBackend):
         @override
-        async def run(self, function: Any, /, *args: object, **kwargs: object) -> Any:
+        async def execute(self, request: ParseRequest) -> ParseResult:
             raise asyncio.CancelledError
 
     class Detector(CodeDetector):
@@ -94,41 +101,56 @@ async def test_cancellation_is_never_swallowed():
     with pytest.raises(asyncio.CancelledError):
         await ParsingOptions(code_detector=Detector()).prepare()
     engine = ContextSummarizer(
-        FakeModel(),
-        target_budget=ModelBudget(128_000),
-        same_model_budget=True,
-        trigger=("messages", 2),
-        parsing=ParsingOptions(code_detector=None, backend=Cancelled()),
+        ContextSageConfig(
+            model=FakeModel(),
+            budget=BudgetConfig(
+                target=ModelBudget(128_000),
+                summary=ModelBudget(128_000),
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 2)),
+            analysis=AnalysisConfig(
+                parsing=ParsingOptions(code_detector=None, backend=Cancelled())
+            ),
+        )
     )
     with pytest.raises(asyncio.CancelledError):
-        await engine.summarize([user("a"), user("b")])
+        await engine.summarize(SummarizationRequest(messages=[user("a"), user("b")]))
     await engine.aclose()
 
 
 async def test_orphans_are_rejected_even_when_facts_need_restoration():
     history = [*incident_history(), tool("late", call="gone", id="late")]
     async with ContextSummarizer(
-        FakeModel(),
-        target_budget=ModelBudget(128_000),
-        same_model_budget=True,
-        trigger=("messages", 4),
-        keep=("messages", 2),
-        parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend()),
+        ContextSageConfig(
+            model=FakeModel(),
+            budget=BudgetConfig(
+                target=ModelBudget(128_000),
+                summary=ModelBudget(128_000),
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 4), keep=("messages", 2)),
+            analysis=AnalysisConfig(
+                parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend())
+            ),
+        )
     ) as engine:
         with pytest.raises(ReductionError, match="tool result without its call"):
-            await engine.summarize(history)
+            await engine.summarize(SummarizationRequest(messages=history))
 
 
 def test_agxai_runtime_components_are_validated():
-    with pytest.raises(ConfigurationError, match=r"store must be an agxai\.ProvenanceStore"):
-        create_agxai_runtime(store=object())  # type: ignore[arg-type]
-    with pytest.raises(ConfigurationError, match="XAIPlugin") as raised:
-        create_agxai_runtime(plugins=[object()])  # type: ignore[list-item]
-    assert raised.value.__cause__ is not None
+    runtime = XAIRuntime(application_id="contextsage")
+    with pytest.raises(TypeError, match="ProvenanceStore"):
+        runtime.register(ProvenanceStore, object())  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="XAIPlugin"):
+        XAIRuntime(application_id="contextsage", plugins=[object()])  # type: ignore[list-item]
 
 
 async def test_agxai_runtime_identity_is_configurable():
-    runtime = create_agxai_runtime(application_id="app", tenant_id="acme", graph_id="g")
+    runtime = XAIRuntime(application_id="app", tenant_id="acme", graph_id="g")
     assert (runtime.application_id, runtime.tenant_id, runtime.graph_id) == ("app", "acme", "g")
     await runtime.close()
 

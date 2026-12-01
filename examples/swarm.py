@@ -22,7 +22,13 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph_swarm import create_handoff_tool, create_swarm
 
-from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
+from contextsage import BudgetConfig, ContextSageConfig, ReductionConfig
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -37,9 +43,11 @@ async def without_speaker_names(
     Some OpenAI-compatible endpoints accept ``name`` only on tool messages.
     """
     messages = [
-        message
-        if isinstance(message, ToolMessage) or message.name is None
-        else message.model_copy(update={"name": None})
+        (
+            message
+            if isinstance(message, ToolMessage) or message.name is None
+            else message.model_copy(update={"name": None})
+        )
         for message in request.messages
     ]
     return await handler(request.override(messages=messages))
@@ -63,12 +71,19 @@ async def main() -> None:
     async with chat_model() as model:
         sink = EventCollector()
         middleware = IntelligentSummarizationMiddleware(
-            model,
-            target_budget=live_budget(),
-            same_model_budget=True,
-            trigger=("tokens", 2_000),
-            keep=("messages", 6),
-            sink=sink,
+            LangChainMiddlewareConfig(
+                context=ContextSageConfig(
+                    model=LangChainSummaryModel(model),
+                    budget=BudgetConfig(
+                        target=live_budget(),
+                        summary=live_budget(),
+                        target_counter=LangChainTokenCounter(),
+                        summary_counter=LangChainTokenCounter(),
+                    ),
+                    reduction=ReductionConfig(trigger=("tokens", 2_000), keep=("messages", 6)),
+                    sink=sink,
+                )
+            )
         )
         triage = create_agent(
             model,

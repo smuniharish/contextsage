@@ -92,15 +92,15 @@ class ReductionRunner:
         target_counter: TokenCounter,
         summary_counter: TokenCounter,
         target_budget: ModelBudget,
-        summary_budget: ModelBudget | None,
+        summary_budget: ModelBudget,
         strategy: ReductionStrategy,
         prompt: str,
         keep_from: int,
         adaptive_keep: bool,
-        validation_enabled: bool,
         max_chunk_tokens: int | None,
         max_model_calls: int,
         max_concurrency: int,
+        model_slots: asyncio.Semaphore,
         propagate_errors: tuple[type[BaseException], ...],
     ) -> None:
         self.messages = tuple(messages)
@@ -111,29 +111,21 @@ class ReductionRunner:
         self.target_counter = target_counter
         self.summary_counter = summary_counter
         self.target_budget = target_budget
-        self.summary_budget = summary_budget
+        self._summary_budget = summary_budget
         self.strategy = strategy
         self.prompt = prompt
         self.keep_from = keep_from
         self.adaptive_keep = adaptive_keep
-        self.validation_enabled = validation_enabled
         self.max_chunk_tokens = max_chunk_tokens
         self.max_model_calls = max_model_calls
         self.max_concurrency = max_concurrency
+        self._model_slots = model_slots
         self.propagate_errors = propagate_errors
         self.records: list[ReductionRecord] = []
         self.model_calls = 0
         self.max_request_tokens = 0
         self._chunk_limit = 0
         self._restated = False
-
-    @property
-    def _summary_budget(self) -> ModelBudget:
-        if self.summary_budget is None:
-            raise ConfigurationError(
-                "summary_budget is required when the summary model's capacity is unknown"
-            )
-        return self.summary_budget
 
     async def run(self, *, force: bool) -> ReductionResult:
         """Return a verified history, or raise without discarding input."""
@@ -208,11 +200,17 @@ class ReductionRunner:
                 )
             passes += 1
             before = size
+            locked = sum(
+                [await self.target_counter.count(item.messages) for item in items if item.locked]
+            )
+            reducible = size - locked
+            needed = self.target_budget.available_tokens - locked
+            ratio = needed / reducible if needed > 0 and reducible > 0 else 1.0
             proposed: list[_Item] | None = None
             for attempt in range(3):
                 target = max(1, self._summary_budget.available_tokens // (4 * (attempt + 1)))
                 try:
-                    results = await self._execute_plan(plan, items, target)
+                    results = await self._execute_plan(plan, items, target, ratio / (attempt + 1))
                 except _NoProgressError:
                     continue
                 proposed = self._replace(items, plan, results)
@@ -650,7 +648,7 @@ class ReductionRunner:
         return True
 
     async def _execute_plan(
-        self, plan: ReductionPlan, items: Sequence[_Item], target: int
+        self, plan: ReductionPlan, items: Sequence[_Item], target: int, scale: float
     ) -> list[_Item]:
         async def execute(group: tuple[int, ...]) -> _Item:
             async with semaphore:
@@ -666,7 +664,12 @@ class ReductionRunner:
                         for item in items[: group[0]]
                         if item.group_id in related
                     ]
-                return await self._summarize([*context, *(items[index] for index in group)], target)
+                # Ask for the share of the deficit this group must absorb, not a fixed budget.
+                source = [message for index in group for message in items[index].messages]
+                goal = max(1, int(await self.summary_counter.count(source) * scale))
+                return await self._summarize(
+                    [*context, *(items[index] for index in group)], min(target, goal)
+                )
 
         semaphore = asyncio.Semaphore(self.max_concurrency if plan.concurrent else 1)
         if plan.concurrent and self.max_concurrency > 1:
@@ -812,7 +815,8 @@ class ReductionRunner:
         self.model_calls += 1
         self.max_request_tokens = max(self.max_request_tokens, tokens)
         try:
-            reply = await self.model.complete([ChatMessage("user", request)])
+            async with self._model_slots:
+                reply = await self.model.complete([ChatMessage("user", request)])
         except self.propagate_errors:
             raise
         except Exception as error:
@@ -970,7 +974,7 @@ class ReductionRunner:
         self, messages: Sequence[Message], facts: Sequence[Fact], protected: Sequence[str]
     ) -> tuple[list[Message], bool]:
         messages = list(messages)
-        checked = validate(messages, facts if self.validation_enabled else ())
+        checked = validate(messages, facts)
         if checked.orphaned_tool_results:
             raise ReductionError("reduction would separate a tool result from its call")
         restated = bool(checked.missing)

@@ -1,8 +1,15 @@
 # How it works
 
-`ContextSummarizer.summarize` receives the full message history, oldest
-first. It returns a `SummarizationResult` when it rewrites the history, or
-`None` when no trigger fires and no rewrite is needed.
+`ContextSummarizer.summarize` receives one `SummarizationRequest` with the
+full message history, oldest first. It always returns a `SummarizationResult`:
+`changed` is `True` when the history was rewritten, and `False` (with
+`event=None` and the unchanged messages) when no trigger fires.
+
+ContextSage adds the decisions around summarization: whether it is needed,
+what must stay verbatim, which content needs specialized preparation, how
+oversized input is split into bounded model calls, and whether the result is
+safe to apply. The summary text itself is written by your summary model. See
+[what ContextSage reuses from LangChain](integrations.md#what-contextsage-reuses-from-langchain).
 
 <figure class="diagram" markdown="span">
   ![ContextSummarizer counts tokens, evaluates the trigger, analyzes and compacts history, summarizes older messages, validates facts, and records lineage and events.](../assets/diagrams/pipeline.png){ width="720" }
@@ -11,8 +18,9 @@ first. It returns a `SummarizationResult` when it rewrites the history, or
 
 ## Processing stages
 
-1. **Count and decide.** The configured `TokenCounter` counts the history.
-   `trigger` or the available context budget determines whether to run.
+1. **Count and decide.** The configured target `TokenCounter` counts the
+   history. `ReductionConfig.trigger` or the available target budget
+   determines whether to run.
 2. **Parse and analyze.** parsefabric identifies content units such as prose,
    JSON, logs, tables, code and stack traces. ContextSage scores units,
    identifies facts to preserve, and tracks tool-call relationships.
@@ -43,15 +51,17 @@ event. Use the returned messages as the next history; they include unchanged
 messages as well as any summaries and restored facts.
 
 Model failures, analysis failures and unsatisfiable constraints surface as
-errors; they do not produce a trimmed success. Supply exception classes in
-`propagate_errors` when the framework uses them for control flow. Cancellation
-is propagated. Event-sink delivery errors are logged without failing the
-agent turn.
+errors; they do not produce a trimmed success. The input history is never
+modified, so a failed or cancelled call leaves the caller's original history
+intact. Supply exception classes in `ContextSageConfig.propagate_errors` when
+the framework uses them for control flow. Cancellation is propagated.
+Event-sink delivery errors are logged without failing the agent turn.
 
 ## Provenance
 
 Each summary has a stable ID and embeds its lineage in `Message.lineage`.
-`ContextSummarizer.lineage(summary_id, thread_id=...)` queries agxai for the
+`ContextSummarizer.lineage(LineageQuery(summary_id=..., thread_id=...))`
+queries agxai for the
 links back to original messages. Store the same lineage metadata when
 checkpointing or adapting messages so later generations remain connected.
 

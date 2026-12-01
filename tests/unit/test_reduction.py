@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, override
 
 import pytest
 from parsefabric.execution import AsyncExecutionBackend
 
-from contextsage import ContextSummarizer, ParsingOptions
+from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    ParsingOptions,
+    ReductionConfig,
+    SummarizationRequest,
+)
 from contextsage._pipeline.reduction import ReductionRunner
 from contextsage.contracts import TokenCounter
 from contextsage.errors import ConfigurationError, ReductionError
@@ -59,10 +68,10 @@ def runner(
         prompt="Summarize:\n{messages}",
         keep_from=len(messages) if keep_from is None else keep_from,
         adaptive_keep=adaptive,
-        validation_enabled=True,
         max_chunk_tokens=None,
         max_model_calls=max_calls,
         max_concurrency=2,
+        model_slots=asyncio.Semaphore(2),
         propagate_errors=(),
     )
 
@@ -242,16 +251,22 @@ async def test_engine_enforces_the_actual_budget_and_adapts_the_default_keep():
     model = FakeModel("S")
     counter = Characters()
     async with ContextSummarizer(
-        model,
-        target_budget=ModelBudget(500),
-        summary_budget=ModelBudget(500),
-        token_counter=counter,
-        summary_token_counter=counter,
-        summary_prompt="Summarize:\n{messages}",
-        parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend()),
+        ContextSageConfig(
+            model=model,
+            budget=BudgetConfig(
+                target=ModelBudget(500),
+                summary=ModelBudget(500),
+                target_counter=counter,
+                summary_counter=counter,
+            ),
+            reduction=ReductionConfig(summary_prompt="Summarize:\n{messages}"),
+            analysis=AnalysisConfig(
+                parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend())
+            ),
+        )
     ) as engine:
-        result = await engine.summarize(history())
-    assert result is not None
+        result = await engine.summarize(SummarizationRequest(messages=history()))
+    assert result.event is not None
     assert await counter.count(result.messages) <= 500
     assert result.event.output_tokens <= result.event.available_tokens
     assert result.event.model_calls == len(model.requests) > 1

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import threading
 from types import SimpleNamespace
 from typing import Any, override
 
@@ -22,11 +23,19 @@ from parsefabric import ChatMessage as PromptMessage
 from parsefabric.execution import AsyncExecutionBackend
 
 from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
     ConfigurationError,
+    ContextSageConfig,
+    ContextSageError,
+    EventSink,
+    LineageDeletion,
+    LineageQuery,
     Message,
     ModelBudget,
     ParsingOptions,
     ProtectedSpan,
+    ReductionConfig,
     ReductionError,
     SummaryLineage,
     ToolCall,
@@ -36,6 +45,7 @@ from contextsage.integrations.langchain import (
     PROTECTED_SPANS_KEY,
     IntelligentSummarizationMiddleware,
     LangChainAdapter,
+    LangChainMiddlewareConfig,
     LangChainSummaryModel,
     LangChainTokenCounter,
 )
@@ -56,16 +66,27 @@ class Failing(GenericFakeChatModel):
         raise self.error
 
 
-def middleware(model: Any = None, **arguments: Any) -> IntelligentSummarizationMiddleware:
-    arguments.setdefault("trigger", ("messages", 4))
-    arguments.setdefault("keep", ("messages", 2))
-    if "maximum_context_tokens" not in arguments:
-        arguments.setdefault("target_budget", ModelBudget(128_000))
-    arguments.setdefault("summary_budget", ModelBudget(128_000))
+def middleware(
+    model: Any = None, *, sink: EventSink | None = None
+) -> IntelligentSummarizationMiddleware:
+    counter = LangChainTokenCounter()
     return IntelligentSummarizationMiddleware(
-        model if model is not None else fake(),
-        parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend()),
-        **arguments,
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model if model is not None else fake()),
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(128_000),
+                    target_counter=counter,
+                    summary_counter=counter,
+                ),
+                reduction=ReductionConfig(trigger=("messages", 4), keep=("messages", 2)),
+                analysis=AnalysisConfig(
+                    parsing=ParsingOptions(code_detector=None, backend=AsyncExecutionBackend())
+                ),
+                sink=sink,
+            )
+        )
     )
 
 
@@ -142,9 +163,19 @@ def test_adapter_rewrites_content_and_marks_summaries():
     assert summary.additional_kwargs["keep"] is True
     restored = ADAPTER.to_message(summary)
     assert restored.lineage == lineage
-    fresh = ADAPTER.from_message(Message("user", "summary", id="x", lineage=lineage))
+    fresh = ADAPTER.from_message(Message("user", "summary", id="h", lineage=lineage))
     assert isinstance(fresh, HumanMessage)
     assert ADAPTER.to_message(fresh).lineage == lineage
+
+
+def test_adapter_rejects_damaged_summary_lineage():
+    native = HumanMessage(
+        content="summary",
+        id="s",
+        additional_kwargs={"contextsage": {"summary_id": "s", "facts": "invalid"}},
+    )
+    with pytest.raises(ConfigurationError, match="lineage"):
+        ADAPTER.to_message(native)
 
 
 def test_external_summary_without_contextsage_lineage_is_not_marked_as_ours():
@@ -202,17 +233,26 @@ async def test_token_counter_uses_the_counting_function():
 
 
 async def test_middleware_configuration():
-    with pytest.raises(ConfigurationError, match="LangChainAdapter"):
-        IntelligentSummarizationMiddleware(fake(), adapter=object())  # type: ignore[arg-type]
-    sized = IntelligentSummarizationMiddleware(
-        fake(profile={"max_input_tokens": 50_000}), target_budget=ModelBudget(128_000)
+    counter = LangChainTokenCounter()
+    context = ContextSageConfig(
+        model=LangChainSummaryModel(fake()),
+        budget=BudgetConfig(
+            target=ModelBudget(128_000),
+            summary=ModelBudget(128_000),
+            target_counter=counter,
+            summary_counter=counter,
+        ),
     )
-    assert sized.summarizer._budget.maximum_context_tokens == 128_000
-    assert sized.summarizer._summary_budget == ModelBudget(50_000)
-    explicit = middleware(fake(profile={"max_input_tokens": 50_000}), maximum_context_tokens=9000)
-    assert explicit.summarizer._budget.maximum_context_tokens == 9000
-    await sized.aclose()
-    await explicit.aclose()
+    with pytest.raises(ConfigurationError, match="LangChainAdapter"):
+        LangChainMiddlewareConfig(context=context, adapter=object())  # type: ignore[arg-type]
+    with pytest.raises(ConfigurationError, match="ContextSageConfig"):
+        LangChainMiddlewareConfig(context=object())  # type: ignore[arg-type]
+    with pytest.raises(ConfigurationError, match="LangChainMiddlewareConfig"):
+        IntelligentSummarizationMiddleware(context)  # type: ignore[arg-type]
+    configured = middleware(fake(profile={"max_input_tokens": 50_000}))
+    assert configured.summarizer._budget.maximum_context_tokens == 128_000
+    assert configured.summarizer._summary_budget == ModelBudget(128_000)
+    await configured.aclose()
 
 
 async def test_before_model_replaces_the_history():
@@ -224,9 +264,9 @@ async def test_before_model_replaces_the_history():
     assert removal.id == "__remove_all__"
     assert summary.additional_kwargs["lc_source"] == "summarization"
     assert [message.id for message in kept] == ["m3", "m4"]
-    links = await hook.alineage(summary.id, thread_id="t1")
+    links = await hook.alineage(LineageQuery(summary_id=summary.id, thread_id="t1"))
     assert {"m0", "m1", "m2"} <= {link.source_id for link in links}
-    assert await hook.adelete_lineage(thread_id="t1") == len(links)
+    assert await hook.adelete_lineage(LineageDeletion(thread_id="t1")) == len(links)
     await hook.aclose()
 
 
@@ -237,6 +277,62 @@ def test_synchronous_hook_runs_on_a_private_loop():
     assert hook.before_model({"messages": history(2)}, runtime(None)) is None
     asyncio.run(hook.aclose())
     asyncio.run(hook.aclose())
+    with pytest.raises(ContextSageError, match="closed"):
+        hook.before_model({"messages": history(2)}, runtime(None))
+
+
+async def test_cancelled_close_finishes_cleanup_before_stopping_the_private_loop():
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingSink(EventSink):
+        @override
+        async def emit(self, event: Any) -> None:
+            pass
+
+        @override
+        async def flush(self) -> None:
+            started.set()
+            await asyncio.to_thread(release.wait)
+
+    hook = middleware(sink=BlockingSink())
+    await asyncio.to_thread(hook.before_model, {"messages": history(2)}, runtime(None))
+    thread = hook._loop._thread
+    assert thread is not None
+    closing = asyncio.create_task(hook.aclose())
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        closing.cancel()
+        await asyncio.sleep(0)
+        assert not closing.done()
+        closing.cancel()
+        await asyncio.sleep(0)
+        assert not closing.done()
+        concurrent_close = asyncio.create_task(hook.aclose())
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(closing, timeout=5)
+        await asyncio.wait_for(concurrent_close, timeout=5)
+        assert not thread.is_alive()
+    finally:
+        release.set()
+        if not closing.done():
+            with pytest.raises(asyncio.CancelledError):
+                await closing
+        await hook.aclose()
+
+
+async def test_close_propagates_cancellation_raised_by_cleanup(monkeypatch):
+    hook = middleware()
+    close_resources = hook._close_resources
+
+    async def cancelled_cleanup() -> None:
+        await close_resources()
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(hook, "_close_resources", cancelled_cleanup)
+    with pytest.raises(asyncio.CancelledError):
+        await hook.aclose()
 
 
 async def test_graph_control_flow_is_never_swallowed():
@@ -267,7 +363,7 @@ async def test_agent_history_is_summarized_and_checkpointed():
     assert summary.additional_kwargs["lc_source"] == "summarization"
     assert [message.id for message in rest[:2]] == ["m3", "m4"]
     assert rest[-1].content == "final answer"
-    links = await hook.alineage(summary.id, thread_id="agent-thread")
+    links = await hook.alineage(LineageQuery(summary_id=summary.id, thread_id="agent-thread"))
     assert {"m0", "m1", "m2"} <= {link.source_id for link in links}
     state = await graph.aget_state(config)
     assert state.values["messages"][0].id == summary.id

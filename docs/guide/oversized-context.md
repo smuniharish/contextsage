@@ -21,19 +21,36 @@ Any fit guarantee is relative to that configuration.
 For example:
 
 ```python
-from contextsage import ContextSummarizer, HierarchicalReduction, ModelBudget
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    HierarchicalReduction,
+    ModelBudget,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+)
 
 
 async def summarize_large_history(model, messages):
-    async with ContextSummarizer(
-        model,
-        target_budget=ModelBudget(128_000, overhead_tokens=2_000, safety_margin=0.1),
-        summary_budget=ModelBudget(64_000, overhead_tokens=1_000, safety_margin=0.1),
-        strategy=HierarchicalReduction(),
-        max_model_calls=128,
-        max_concurrency=4,
-    ) as engine:
-        return await engine.summarize(messages, thread_id="thread-42")
+    counter = TokenizerTokenCounter()
+    config = ContextSageConfig(
+        model=model,
+        budget=BudgetConfig(
+            target=ModelBudget(128_000, overhead_tokens=2_000, safety_margin=0.1),
+            summary=ModelBudget(64_000, overhead_tokens=1_000, safety_margin=0.1),
+            target_counter=counter,
+            summary_counter=counter,
+        ),
+        reduction=ReductionConfig(
+            strategy=HierarchicalReduction(), max_model_calls=128, max_concurrency=4
+        ),
+    )
+    async with ContextSummarizer(config) as engine:
+        return await engine.summarize(
+            SummarizationRequest(messages=messages, thread_id="thread-42")
+        )
 ```
 
 The example budgets are illustrative. `max_model_calls` limits the total
@@ -66,10 +83,10 @@ message = Message(
 ```
 
 Spans use zero-based, half-open character offsets. You can instead provide
-`protected_texts=("PIN=007",)` on `ContextSummarizer` or as a per-call
-argument to `summarize`; each specified string must appear in that history.
-Exact requirements are checked without case or whitespace normalization,
-even when automatic fact validation is disabled. They remain attached to
+`protected_texts=("PIN=007",)` on `ReductionConfig` (every call) or on
+`SummarizationRequest` (one call); each specified string must appear in that
+history. Exact requirements are checked without case or whitespace
+normalization. They remain attached to
 messages or summary lineage across later reductions and checkpoints.
 
 Preserving the exact text does not guarantee surrounding meaning or resolve
@@ -91,7 +108,7 @@ messages = [
 strategy = GroupedReduction(dependencies={"billing": ["orders"]})
 ```
 
-Pass `strategy` to `ContextSummarizer`. By default, `MessageGrouping` uses
+Pass `strategy` as `ReductionConfig(strategy=...)`. By default, `MessageGrouping` uses
 `Message.group_id` and preserves contiguous timeline runs. A custom
 `GroupingPolicy` can assign ranges instead. Unassigned content is retained.
 Prior context from the same group is carried; `dependencies` identifies

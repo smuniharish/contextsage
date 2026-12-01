@@ -15,7 +15,17 @@ from typing import TYPE_CHECKING, override
 from _shared import DEMO_BUDGET
 from parsefabric import LanguageModel
 
-from contextsage import ContextSummarizer, Message, ReductionError, ToolCall
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    Message,
+    ReductionConfig,
+    ReductionError,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+    ToolCall,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -45,13 +55,18 @@ HISTORY = [
 async def main() -> None:
     try:
         async with ContextSummarizer(
-            UnavailableModel(),
-            target_budget=DEMO_BUDGET,
-            summary_budget=DEMO_BUDGET,
-            trigger=("messages", 6),
-            keep=("messages", 2),
+            ContextSageConfig(
+                model=UnavailableModel(),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("messages", 6), keep=("messages", 2)),
+            )
         ) as summarizer:
-            await summarizer.summarize(HISTORY)
+            await summarizer.summarize(SummarizationRequest(messages=HISTORY))
     except ReductionError as error:
         print(f"Summary failed: {error}")
         print(f"Original history retained: {len(HISTORY)} messages")

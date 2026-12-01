@@ -14,7 +14,16 @@ import asyncio
 
 from _shared import DEMO_BUDGET, ScriptedModel
 
-from contextsage import ContextSummarizer, Message, ToolCall
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    Message,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+    ToolCall,
+)
 
 HISTORY = [
     Message("user", "You must never refund more than 500 dollars without approval."),
@@ -31,14 +40,19 @@ HISTORY = [
 
 async def main() -> None:
     async with ContextSummarizer(
-        ScriptedModel("The user asked about refunds and an order."),
-        target_budget=DEMO_BUDGET,
-        summary_budget=DEMO_BUDGET,
-        trigger=("messages", 8),
-        keep=("messages", 2),
+        ContextSageConfig(
+            model=ScriptedModel("The user asked about refunds and an order."),
+            budget=BudgetConfig(
+                target=DEMO_BUDGET,
+                summary=DEMO_BUDGET,
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 8), keep=("messages", 2)),
+        )
     ) as summarizer:
-        result = await summarizer.summarize(HISTORY)
-    if result is None:
+        result = await summarizer.summarize(SummarizationRequest(messages=HISTORY))
+    if result.event is None:
         raise SystemExit("The history did not trigger summarization.")
     summary = next(message for message in result.messages if message.is_summary)
 

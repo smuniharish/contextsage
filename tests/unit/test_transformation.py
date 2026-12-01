@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 
 import pytest
@@ -216,12 +215,12 @@ async def test_plan_selects_structured_units_in_text_messages():
     decomposed = await units(messages)
     levels = {unit.unit_id: Preservation.COMPRESSIBLE for unit in decomposed}
     assert [(unit.unit_id, lossy) for unit, lossy in plan(decomposed, levels, messages)] == [
-        ("t:0", True),
-        ("j:0", True),
+        ("message-1:0", True),
+        ("message-4:0", True),
     ]
     levels = {unit.unit_id: Preservation.MUST for unit in decomposed}
     assert [(unit.unit_id, lossy) for unit, lossy in plan(decomposed, levels, messages)] == [
-        ("j:0", False),
+        ("message-4:0", False),
     ]
 
 
@@ -342,15 +341,29 @@ def test_fact_guard_restores_a_message_when_a_fact_spans_units():
     assert count == 1
 
 
-def test_fact_guard_restores_the_original_history_if_a_fact_spans_messages(caplog):
-    messages = [user("foo"), user("bar")]
-    units = (text_unit("a", 0, "foo"), text_unit("b", 1, "bar"))
-    fact = Fact("joined", ("foo\0bar",))
-    with caplog.at_level(logging.WARNING, logger="contextsage"):
-        compacted, count = _retain_facts(messages, units, {"a": "f"}, (fact,))
+def test_fact_guard_keeps_the_history_when_a_loss_cannot_be_attributed(monkeypatch, caplog):
+    messages = [user("ticket ORD-7"), user('{"x": [1, 2]}')]
+    units = (text_unit("a", 0, messages[0].content), text_unit("b", 1, messages[1].content))
+
+    def lossy_rebuild(history, units, replacements):
+        return [user("ticket"), user('{"x":[1,2]}')]
+
+    monkeypatch.setattr(pipeline_module, "rebuild", lossy_rebuild)
+    compacted, count = _retain_facts(
+        messages, units, {"b": '{"x":[1,2]}'}, (Fact("ORD-7", ("ORD-7",)),)
+    )
     assert compacted == messages
     assert count == 0
     assert "skipped compaction to preserve required facts" in caplog.text
+
+
+def test_fact_guard_preserves_each_part_of_a_fact_spanning_messages():
+    messages = [user("foo"), user("bar")]
+    units = (text_unit("a", 0, "foo"), text_unit("b", 1, "bar"))
+    fact = Fact("joined", ("foo", "bar"))
+    compacted, count = _retain_facts(messages, units, {"a": "f"}, (fact,))
+    assert compacted == messages
+    assert count == 0
 
 
 @pytest.mark.parametrize("pattern", [re.compile(r"worker-\d")])

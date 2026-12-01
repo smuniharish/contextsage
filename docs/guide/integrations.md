@@ -34,38 +34,71 @@ Install `contextsage[langchain]` to use the optional integration:
 
 <!-- docs-test: skip -->
 ```python
-from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
-from contextsage import ModelBudget
-
-agent = create_agent(
-    model=agent_model,
-    tools=tools,
-    middleware=[
-        IntelligentSummarizationMiddleware(
-            summary_model,
-            target_budget=ModelBudget(128_000),
-            summary_budget=ModelBudget(64_000),
-            trigger=("tokens", 100_000),
-            keep=("messages", 20),
-        )
-    ],
+from contextsage import BudgetConfig, ContextSageConfig, ModelBudget, ReductionConfig
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
 )
+
+summarizer_model = LangChainSummaryModel(summary_model)
+counter = LangChainTokenCounter()
+middleware = IntelligentSummarizationMiddleware(
+    LangChainMiddlewareConfig(
+        context=ContextSageConfig(
+            model=summarizer_model,
+            budget=BudgetConfig(
+                target=ModelBudget(128_000),
+                summary=ModelBudget(summarizer_model.max_input_tokens or 64_000),
+                target_counter=counter,
+                summary_counter=counter,
+            ),
+            reduction=ReductionConfig(
+                trigger=("tokens", 100_000),
+                keep=("messages", 20),
+            ),
+        )
+    )
+)
+agent = create_agent(model=agent_model, tools=tools, middleware=[middleware])
 ```
 
 The integration provides:
 
 - `LangChainAdapter` for native messages and lineage, grouping and exact-span metadata.
-- `LangChainSummaryModel` for asynchronous chat-model calls.
+- `LangChainSummaryModel` for asynchronous chat-model calls. Its
+  `max_input_tokens` property reads the chat model's profile, if it declares
+  one, so you can build the summary `ModelBudget` from it.
 - `LangChainTokenCounter` using LangChain's token-counting function.
+- `LangChainMiddlewareConfig` combining a `ContextSageConfig` with an
+  optional custom `LangChainAdapter`.
 - `IntelligentSummarizationMiddleware` for LangChain agents and Deep Agents.
 
 `LINEAGE_KEY`, `GROUP_KEY` and `PROTECTED_SPANS_KEY` identify the supported
-`additional_kwargs` metadata. The middleware can use a summary model's
-`max_input_tokens` profile for its summary budget; it never infers the target
-model's limit from that profile. Set budgets and counters explicitly when the
-profile does not reflect provider overhead.
-Access the engine through `middleware.summarizer`; use `alineage` and
-`adelete_lineage` for asynchronous provenance operations.
+`additional_kwargs` metadata. Budgets are always explicit; the middleware
+never infers the target model's limit. Access the engine through
+`middleware.summarizer`; use `alineage(LineageQuery(...))` and
+`adelete_lineage(LineageDeletion(...))` for asynchronous provenance
+operations, and `await middleware.aclose()` when the agent shuts down.
+
+### What ContextSage reuses from LangChain
+
+The middleware reuses LangChain's chat-model `ainvoke`, its internal-call
+stream filtering (so summary tokens never appear in the agent's stream),
+`count_tokens_approximately` as the default counter, the `lc_source`
+summary marker, and LangGraph's `REMOVE_ALL_MESSAGES` state update.
+LangChain's `DEFAULT_SUMMARY_PROMPT` contains `{messages}` and can be passed
+as `ReductionConfig(summary_prompt=...)`.
+
+It does not delegate to LangChain's `SummarizationMiddleware`. That
+middleware replaces everything before its cutoff (including protected
+content) with one summary, trims the summarized input to its newest tokens,
+and can only reject a summary by aborting the agent step. ContextSage's
+decisions about what to keep verbatim, how to split oversized input across
+bounded calls, and how to validate and recover a summary cannot be expressed
+through its summarizer hook, so ContextSage orchestrates the summary calls
+itself.
 
 ## Downstream customization
 
@@ -73,7 +106,8 @@ ContextSage intentionally forwards its dependency extension points.
 
 ### parsefabric
 
-Use `ParsingOptions` to supply all parser-related customization:
+Use `AnalysisConfig(parsing=ParsingOptions(...))` to supply all
+parser-related customization:
 
 - `LanguageModel` for summary generation.
 - `Tokenizer` through `TokenizerTokenCounter`.
@@ -89,19 +123,23 @@ Each parsefabric component follows the dependency's ABC. See
 
 ### agxai
 
-`create_agxai_runtime` accepts:
+Create an `agxai.XAIRuntime` and pass it as `ContextSageConfig.runtime`. The
+runtime takes:
 
 - `XAIConfig` and `Registry`.
 - Application, tenant and graph IDs.
 - `XAIPlugin` instances and custom state capture.
+
+Register components on it with `runtime.register(...)`:
+
 - `ProvenanceStore`.
 - `ObservabilityProvider`, `AttributionEngine`, `ExplanationEngine`, and
   `PolicyProvider`.
 - `CapturePolicy`.
 
-The helper validates supplied components and registers them with an
-`XAIRuntime`. Use the same runtime with agent instrumentation when summaries
-should appear in the same graph.
+Use the same runtime with agent instrumentation when summaries should appear
+in the same graph. ContextSage flushes a supplied runtime but never closes
+it; close it when your application shuts down.
 
 ### ContextSage and telemetry
 

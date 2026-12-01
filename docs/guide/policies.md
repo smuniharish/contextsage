@@ -19,7 +19,7 @@ special handling under every policy.
 | `BalancedPolicy` | A balance of compression and detail is appropriate; this is the default | Collapse consecutive repeated items |
 | `MaximumCompressionPolicy` | Smaller context is more important than retaining long low-value lists | Collapse repeated items and sample long lists |
 
-Pass an instance to `ContextSummarizer(policy=...)`.
+Pass an instance as `AnalysisConfig(policy=...)` in `ContextSageConfig.analysis`.
 
 ## Custom policy
 

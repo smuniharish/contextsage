@@ -15,38 +15,54 @@ final summaries. Use a thread ID consistently when
 summarizing and querying:
 
 ```python
+from contextsage import LineageDeletion, LineageQuery, SummarizationRequest
+
+
 async def summarize_and_trace(summarizer, messages):
-    result = await summarizer.summarize(messages, thread_id="thread-42")
-    if result is not None and result.event.summary_id is not None:
-        links = await summarizer.lineage(
-            result.event.summary_id,
-            thread_id="thread-42",
-        )
+    result = await summarizer.summarize(
+        SummarizationRequest(messages=messages, thread_id="thread-42")
+    )
+    if result.event is None or result.event.summary_id is None:
+        return ()
+    links = await summarizer.lineage(
+        LineageQuery(summary_id=result.event.summary_id, thread_id="thread-42")
+    )
+    await summarizer.delete_lineage(LineageDeletion(thread_id="thread-42"))
+    return links
 ```
 
-`delete_lineage(thread_id=...)` removes that thread's provenance links from
-the configured store. The summary messages remain unchanged.
+`delete_lineage(LineageDeletion(thread_id=...))` removes that thread's
+provenance links from the configured store and returns how many were removed.
+The summary messages remain unchanged.
 
 ## Configure agxai storage and providers
 
-The default runtime uses agxai's in-memory provenance store. For persistence,
-provide an agxai `ProvenanceStore` when creating a runtime:
+The default runtime uses agxai's in-memory provenance store. For persistence
+or any other agxai customization, create your own `agxai.XAIRuntime`,
+register components on it, and pass it as `ContextSageConfig.runtime`:
 
 ```python
-async def summarize_with_store(model, store, messages, target, summary):
-    runtime = create_agxai_runtime(store=store)
-    async with ContextSummarizer(
-        model,
-        runtime=runtime,
-        target_budget=target,
-        summary_budget=summary,
-    ) as summarizer:
-        return await summarizer.summarize(messages)
+from dataclasses import replace
+
+from agxai import ProvenanceStore, XAIRuntime
+
+from contextsage import ContextSummarizer, SummarizationRequest
+
+
+async def summarize_with_store(config, store, messages):
+    runtime = XAIRuntime(application_id="support-agent")
+    runtime.register(ProvenanceStore, store)
+    try:
+        async with ContextSummarizer(replace(config, runtime=runtime)) as summarizer:
+            return await summarizer.summarize(SummarizationRequest(messages=messages))
+    finally:
+        await runtime.close()
 ```
 
-`create_agxai_runtime` also accepts agxai configuration, a registry,
-application/tenant/graph identity, plugins, custom state capture, and custom
-observability, attribution, explanation, policy and capture-policy providers.
-This keeps lineage interoperable with other agxai instrumentation in the
-agent. See [downstream customization](integrations.md#downstream-customization)
-and the [PostgreSQL example](../../examples/postgres_store.py).
+A runtime you supply is flushed but never closed by the summarizer, so it can
+be shared with other agxai instrumentation in the agent. The runtime accepts
+agxai configuration, a registry, application/tenant/graph identity, plugins,
+custom state capture, and custom observability, attribution, explanation,
+policy and capture-policy providers. See
+[downstream customization](integrations.md#downstream-customization) and the
+[PostgreSQL example](../../examples/postgres_store.py).

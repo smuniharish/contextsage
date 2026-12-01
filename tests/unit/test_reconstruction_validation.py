@@ -62,6 +62,12 @@ def test_validate_matches_whole_tokens_within_one_message():
     assert validate(messages, (order, phrase)).missing == (order, phrase)
 
 
+def test_validate_requires_all_parts_of_one_fact_in_the_same_message():
+    fact = Fact("earlier A, later B", ("earlier A", "later B"))
+    assert validate([user("earlier A"), user("later B")], (fact,)).missing == (fact,)
+    assert not validate([user("earlier A; later B")], (fact,)).missing
+
+
 def test_contains_requires_token_boundaries():
     assert contains("ord-12 ord-1", "ord-1")
     assert contains("(ord-1)", "ord-1")

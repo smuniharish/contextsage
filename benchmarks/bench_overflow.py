@@ -18,14 +18,19 @@ from typing import TYPE_CHECKING, override
 from parsefabric import LanguageModel
 
 from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     GroupedReduction,
     HierarchicalReduction,
     Message,
     ModelBudget,
     ParsingOptions,
+    ReductionConfig,
     ReductionStrategy,
     SequentialReduction,
+    SummarizationRequest,
     TokenCounter,
 )
 
@@ -67,19 +72,22 @@ async def measure(strategy: ReductionStrategy, size: int, summary_limit: int) ->
     model = ScriptedModel()
     started = time.perf_counter()
     async with ContextSummarizer(
-        model,
-        target_budget=target,
-        summary_budget=summary,
-        token_counter=counter,
-        strategy=strategy,
-        summary_prompt="Summarize:\n{messages}",
-        parsing=ParsingOptions(code_detector=None),
-        validation_enabled=False,
-        max_model_calls=10_000,
-        max_concurrency=2,
+        ContextSageConfig(
+            model=model,
+            budget=BudgetConfig(
+                target=target, summary=summary, target_counter=counter, summary_counter=counter
+            ),
+            reduction=ReductionConfig(
+                strategy=strategy,
+                summary_prompt="Summarize:\n{messages}",
+                max_model_calls=10_000,
+                max_concurrency=2,
+            ),
+            analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+        )
     ) as engine:
-        result = await engine.summarize(messages)
-    if result is None:
+        result = await engine.summarize(SummarizationRequest(messages=messages))
+    if result.event is None:
         raise RuntimeError("The benchmark history did not require reduction.")
     if result.event.output_tokens > target.available_tokens:
         raise RuntimeError("The benchmark exceeded the final input budget.")

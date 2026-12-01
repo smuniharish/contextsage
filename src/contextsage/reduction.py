@@ -237,7 +237,9 @@ class HierarchicalReduction(ReductionStrategy):
             else:
                 groups.append((index,))
                 index += 1
-        return ReductionPlan(tuple(groups), concurrent=True)
+        # Re-summarizing a lone summary only paraphrases it, so do so only when nothing can merge.
+        merges = tuple(group for group in groups if len(group) > 1)
+        return ReductionPlan(merges or tuple(groups), concurrent=True)
 
 
 class GroupedReduction(ReductionStrategy):
@@ -303,11 +305,17 @@ class GroupedReduction(ReductionStrategy):
         planned: list[tuple[int, ...]] = []
         for indexes in groups.values():
             candidates = [
-                replace(chunks[index], run=chunks[index].barrier)
-                if self.order == "grouped"
-                else chunks[index]
+                (
+                    replace(chunks[index], run=chunks[index].barrier)
+                    if self.order == "grouped"
+                    else chunks[index]
+                )
                 for index in indexes
             ]
             inner = await self.inner.plan(candidates)
             planned.extend(tuple(indexes[index] for index in group) for group in inner.groups)
-        return ReductionPlan(tuple(planned), concurrent=False)
+        # Lone summaries are rewritten only when no group has new content or merges left.
+        productive = tuple(
+            group for group in planned if len(group) > 1 or not chunks[group[0]].is_summary
+        )
+        return ReductionPlan(productive or tuple(planned), concurrent=False)

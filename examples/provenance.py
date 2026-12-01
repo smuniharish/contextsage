@@ -14,7 +14,17 @@ import asyncio
 
 from _shared import DEMO_BUDGET, ScriptedModel
 
-from contextsage import ContextSummarizer, Message, SummarizationEvent
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    LineageQuery,
+    Message,
+    ReductionConfig,
+    SummarizationEvent,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+)
 
 THREAD = "shipments"
 
@@ -28,8 +38,8 @@ def turn(index: int) -> list[Message]:
 
 
 async def summarize(summarizer: ContextSummarizer, history: list[Message]) -> SummarizationEvent:
-    result = await summarizer.summarize(history, thread_id=THREAD)
-    if result is None:
+    result = await summarizer.summarize(SummarizationRequest(messages=history, thread_id=THREAD))
+    if result.event is None:
         raise SystemExit("The history did not trigger summarization.")
     history[:] = result.messages
     return result.event
@@ -37,11 +47,16 @@ async def summarize(summarizer: ContextSummarizer, history: list[Message]) -> Su
 
 async def main() -> None:
     async with ContextSummarizer(
-        ScriptedModel("Summary of the shipment discussion."),
-        target_budget=DEMO_BUDGET,
-        summary_budget=DEMO_BUDGET,
-        trigger=("messages", 5),
-        keep=("messages", 2),
+        ContextSageConfig(
+            model=ScriptedModel("Summary of the shipment discussion."),
+            budget=BudgetConfig(
+                target=DEMO_BUDGET,
+                summary=DEMO_BUDGET,
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 5), keep=("messages", 2)),
+        )
     ) as summarizer:
         history = turn(1) + turn(2) + turn(3)
         first = await summarize(summarizer, history)
@@ -49,7 +64,9 @@ async def main() -> None:
         latest = await summarize(summarizer, history)
         if first.summary_id is None or latest.summary_id is None:
             raise SystemExit("A run did not write a summary.")
-        links = await summarizer.lineage(latest.summary_id, thread_id=THREAD)
+        links = await summarizer.lineage(
+            LineageQuery(summary_id=latest.summary_id, thread_id=THREAD)
+        )
 
     names = {first.summary_id: "summary-1", latest.summary_id: "summary-2"}
     print(f"summary-2 is generation {latest.generation}")

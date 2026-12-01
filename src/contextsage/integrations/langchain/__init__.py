@@ -15,16 +15,21 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, override
 
 from parsefabric import LanguageModel
 
-from contextsage._pipeline.summary import DEFAULT_SUMMARY_PROMPT
+from contextsage.config import (
+    ContextSageConfig,
+    LineageDeletion,
+    LineageQuery,
+    SummarizationRequest,
+)
 from contextsage.contracts import FrameworkAdapter, TokenCounter
 from contextsage.engine import ContextSummarizer
-from contextsage.errors import ConfigurationError
+from contextsage.errors import ConfigurationError, ContextSageError
 from contextsage.messages import Message, ProtectedSpan, SummaryLineage, ToolCall
-from contextsage.reduction import ModelBudget, ReductionStrategy
 
 try:
     from langchain.agents.middleware.internal_call_transformer import (
@@ -51,17 +56,14 @@ except ImportError as error:  # pragma: no cover - requires an environment witho
     ) from error
 
 if TYPE_CHECKING:
-    import re
     from collections.abc import Callable, Coroutine, Sequence
 
-    from agxai import ProvenanceLink, XAIRuntime
+    from agxai import ProvenanceLink
     from langgraph.runtime import Runtime
     from parsefabric import ChatMessage
 
-    from contextsage.contracts import EventSink, PreservationPolicy
-    from contextsage.engine import ContextSize, SummarizationResult, TriggerSpec
+    from contextsage.engine import SummarizationResult
     from contextsage.messages import Role
-    from contextsage.parsing import ParsingOptions
 
 __all__ = [
     "GROUP_KEY",
@@ -69,6 +71,7 @@ __all__ = [
     "PROTECTED_SPANS_KEY",
     "IntelligentSummarizationMiddleware",
     "LangChainAdapter",
+    "LangChainMiddlewareConfig",
     "LangChainSummaryModel",
     "LangChainTokenCounter",
 ]
@@ -114,7 +117,10 @@ class LangChainAdapter(FrameworkAdapter[BaseMessage]):
         kwargs = native.additional_kwargs
         lineage = None
         if LINEAGE_KEY in kwargs:
-            lineage = SummaryLineage.from_dict(kwargs[LINEAGE_KEY], summary_id=native.id or "")
+            try:
+                lineage = SummaryLineage.from_dict(kwargs[LINEAGE_KEY], summary_id=native.id or "")
+            except ValueError as error:
+                raise ConfigurationError("LangChain summary lineage is invalid") from error
         tool_calls: tuple[ToolCall, ...] = ()
         if isinstance(native, AIMessage):
             tool_calls = tuple(
@@ -321,7 +327,7 @@ class LangChainTokenCounter(TokenCounter):
 
     @override
     async def count(self, messages: Sequence[Message]) -> int:
-        return self._counter(self._adapter.from_messages(messages))
+        return await asyncio.to_thread(self._counter, self._adapter.from_messages(messages))
 
 
 class _LoopThread:
@@ -330,14 +336,20 @@ class _LoopThread:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._closed = False
 
     def run[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
         with self._lock:
+            if self._closed:
+                coroutine.close()
+                raise ContextSageError("the middleware is closed")
             if self._loop is None:
                 self._loop = asyncio.new_event_loop()
-                threading.Thread(
+                self._thread = threading.Thread(
                     target=self._serve, args=(self._loop,), name="contextsage", daemon=True
-                ).start()
+                )
+                self._thread.start()
             loop = self._loop
         return asyncio.run_coroutine_threadsafe(coroutine, loop).result()
 
@@ -348,17 +360,35 @@ class _LoopThread:
         finally:
             loop.close()
 
-    def close(self) -> None:
+    async def close(self) -> None:
         with self._lock:
             loop, self._loop = self._loop, None
+            thread = self._thread
+            self._closed = True
         if loop is not None:
             loop.call_soon_threadsafe(loop.stop)
+        if thread is not None:
+            await asyncio.to_thread(thread.join)
 
 
 def _runtime_ids(runtime: object) -> tuple[str | None, str | None]:
     info = getattr(runtime, "execution_info", None)
     server = getattr(runtime, "server_info", None)
     return getattr(info, "thread_id", None), getattr(server, "graph_id", None)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LangChainMiddlewareConfig:
+    """ContextSage configuration and the LangChain message adapter."""
+
+    context: ContextSageConfig
+    adapter: LangChainAdapter | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.context, ContextSageConfig):
+            raise ConfigurationError("context must be a ContextSageConfig")
+        if self.adapter is not None and not isinstance(self.adapter, LangChainAdapter):
+            raise ConfigurationError("adapter must be a LangChainAdapter")
 
 
 class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, Any]):
@@ -368,40 +398,8 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
     on the agent's messages and, when it rewrites them, replaces the history
     in the agent state. Provenance is scoped by the LangGraph thread ID.
 
-    Example:
-        ```python
-        from langchain.agents import create_agent
-
-        from contextsage import ModelBudget
-        from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
-
-        agent = create_agent(
-            model="openai:gpt-5",
-            tools=tools,
-            middleware=[
-                IntelligentSummarizationMiddleware(
-                    "openai:gpt-5-mini",
-                    target_budget=ModelBudget(128_000),
-                    summary_budget=ModelBudget(64_000),
-                    trigger=("tokens", 100_000),
-                    keep=("messages", 20),
-                )
-            ],
-        )
-        ```
-
     Args:
-        model: Chat model, or ``init_chat_model`` identifier, that writes
-            summaries.
-        target_budget: The actual agent model's input or context budget.
-        maximum_context_tokens: The agent model's combined context window, as
-            an alternative to ``target_budget``.
-        summary_budget: The summary model's budget. When omitted, a valid
-            ``max_input_tokens`` in the summary model's profile is used.
-        token_counter: Counts tokens. Defaults to `LangChainTokenCounter`.
-        adapter: Converts LangChain messages. Defaults to `LangChainAdapter`.
-
-    Every other argument is passed to `contextsage.ContextSummarizer`.
+        config: Engine configuration and optional LangChain message adapter.
 
     Raises:
         ConfigurationError: If an argument is invalid or the model cannot be
@@ -411,70 +409,20 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
     transformers = (InternalCallTransformer,)
     """Keeps the summary model's tokens out of the agent's streamed messages."""
 
-    def __init__(
-        self,
-        model: str | BaseChatModel,
-        *,
-        trigger: TriggerSpec | None = None,
-        keep: ContextSize | None = None,
-        adaptive_keep: bool | None = None,
-        policy: PreservationPolicy | None = None,
-        target_budget: ModelBudget | None = None,
-        maximum_context_tokens: int | None = None,
-        reserved_output_tokens: int = 4_000,
-        safety_margin: float = 0.10,
-        summarization_overhead_tokens: int = 2_000,
-        summary_budget: ModelBudget | None = None,
-        same_model_budget: bool = False,
-        token_counter: TokenCounter | None = None,
-        summary_token_counter: TokenCounter | None = None,
-        strategy: ReductionStrategy | None = None,
-        max_chunk_tokens: int | None = None,
-        max_model_calls: int = 1024,
-        max_concurrency: int = 1,
-        protected_texts: Sequence[str] = (),
-        identifier_patterns: Sequence[re.Pattern[str]] | None = None,
-        validation_enabled: bool = True,
-        summary_prompt: str = DEFAULT_SUMMARY_PROMPT,
-        parsing: ParsingOptions | None = None,
-        sink: EventSink | None = None,
-        runtime: XAIRuntime | None = None,
-        adapter: LangChainAdapter | None = None,
-    ) -> None:
+    def __init__(self, config: LangChainMiddlewareConfig) -> None:
         super().__init__()
-        if adapter is not None and not isinstance(adapter, LangChainAdapter):
-            raise ConfigurationError("adapter must be a LangChainAdapter")
-        self._adapter = adapter or LangChainAdapter()
-        summary_model = LangChainSummaryModel(model)
-        if summary_budget is None and not same_model_budget and summary_model.max_input_tokens:
-            summary_budget = ModelBudget(summary_model.max_input_tokens)
+        if not isinstance(config, LangChainMiddlewareConfig):
+            raise ConfigurationError("config must be a LangChainMiddlewareConfig")
+        self._adapter = config.adapter or LangChainAdapter()
         self._summarizer = ContextSummarizer(
-            summary_model,
-            trigger=trigger,
-            keep=keep,
-            adaptive_keep=adaptive_keep,
-            policy=policy,
-            target_budget=target_budget,
-            maximum_context_tokens=maximum_context_tokens,
-            reserved_output_tokens=reserved_output_tokens,
-            safety_margin=safety_margin,
-            summarization_overhead_tokens=summarization_overhead_tokens,
-            summary_budget=summary_budget,
-            same_model_budget=same_model_budget,
-            token_counter=token_counter or LangChainTokenCounter(adapter=self._adapter),
-            summary_token_counter=summary_token_counter,
-            strategy=strategy,
-            max_chunk_tokens=max_chunk_tokens,
-            max_model_calls=max_model_calls,
-            max_concurrency=max_concurrency,
-            protected_texts=protected_texts,
-            identifier_patterns=identifier_patterns,
-            validation_enabled=validation_enabled,
-            summary_prompt=summary_prompt,
-            parsing=parsing,
-            sink=sink,
-            runtime=runtime,
-            propagate_errors=self._adapter.propagated_errors,
+            replace(
+                config.context,
+                propagate_errors=tuple(
+                    dict.fromkeys(
+                        (*config.context.propagate_errors, *self._adapter.propagated_errors)
+                    )
+                ),
+            )
         )
         self._loop = _LoopThread()
 
@@ -483,25 +431,38 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
         """The engine that rewrites the history."""
         return self._summarizer
 
-    async def alineage(
-        self, summary_id: str, *, thread_id: str | None = None
-    ) -> tuple[ProvenanceLink, ...]:
+    async def alineage(self, request: LineageQuery) -> tuple[ProvenanceLink, ...]:
         """Return the provenance of a summary; see `contextsage.ContextSummarizer.lineage`."""
-        return await self._summarizer.lineage(summary_id, thread_id=thread_id)
+        return await self._summarizer.lineage(request)
 
-    async def adelete_lineage(self, *, thread_id: str | None = None) -> int:
+    async def adelete_lineage(self, request: LineageDeletion) -> int:
         """Delete a thread's provenance; see `contextsage.ContextSummarizer.delete_lineage`."""
-        return await self._summarizer.delete_lineage(thread_id=thread_id)
+        return await self._summarizer.delete_lineage(request)
 
     async def aclose(self) -> None:
         """Release the summarizer's resources; see `contextsage.ContextSummarizer.aclose`.
 
         Also stops the event loop thread used by the synchronous hook.
+        Cancellation is propagated after cleanup has finished.
         """
+        cleanup = asyncio.create_task(self._close_resources())
+        cancellation: asyncio.CancelledError | None = None
+        while True:
+            try:
+                await asyncio.shield(cleanup)
+                break
+            except asyncio.CancelledError as error:
+                if cleanup.cancelled():
+                    raise
+                cancellation = error
+        if cancellation is not None:
+            raise cancellation
+
+    async def _close_resources(self) -> None:
         try:
             await self._summarizer.aclose()
         finally:
-            self._loop.close()
+            await self._loop.close()
 
     @override
     async def abefore_model(
@@ -514,9 +475,13 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
         """
         thread_id, graph_id = _runtime_ids(runtime)
         result = await self._summarizer.summarize(
-            self._adapter.to_messages(state["messages"]), thread_id=thread_id, graph_id=graph_id
+            SummarizationRequest(
+                messages=self._adapter.to_messages(state["messages"]),
+                thread_id=thread_id,
+                graph_id=graph_id,
+            )
         )
-        return None if result is None else self._update(result)
+        return self._update(result) if result.changed else None
 
     @override
     def before_model(self, state: AgentState[Any], runtime: Runtime[Any]) -> dict[str, Any] | None:

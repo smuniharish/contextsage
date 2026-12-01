@@ -8,9 +8,11 @@ from typing import TYPE_CHECKING
 from contextsage._pipeline.importance import (
     CONSTRAINT,
     CORRECTION,
+    DECISION,
     normalize_apostrophes,
 )
-from contextsage._pipeline.models import Preservation
+from contextsage._pipeline.models import HIGH_SEVERITY_RANK, Kind, Preservation, severity_rank
+from contextsage._pipeline.signals import mentions_failure
 from contextsage.messages import Fact
 
 if TYPE_CHECKING:
@@ -20,22 +22,24 @@ if TYPE_CHECKING:
     from contextsage.contracts import PreservationPolicy
 
 _STRUCTURAL_REASONS = frozenset(
-    {"user_correction", "user_identifier", "identifier_in_failure_context"}
-)
-_CORRECTED_VALUE = re.compile(
-    r"(?<!n't\s)(?<!not\s)\b(?:use|switch\s+to|change\s+(?:it|that|this)\s+to|"
-    r"i\s+meant|actually,?\s+(?:use|it'?s|make\s+it))\s++"
-    r"(?P<value>[^.,;!?\n]{1,60}?)(?=\s++instead\b|\s*+[.,;!?\n]|\s*+$)",
-    re.IGNORECASE,
+    {
+        "user_correction",
+        "active_constraint",
+        "decision",
+        "failure_details",
+        "code_evidence",
+        "source_reference",
+        "unparsed_content",
+        "structured_identifier",
+        "user_identifier",
+        "identifier_in_failure_context",
+    }
 )
 _REPLACED_VALUE = re.compile(
     r"\binstead\s+of\s++(?P<value>[^.,;!?\n]{1,60}?)(?=\s*+[.,;!?\n]|\s*+$)",
     re.IGNORECASE,
 )
-"""Possessive whitespace quantifiers keep both patterns linear on long runs of
-spaces, which the value's character class also matches."""
-_SENTENCE_LIMIT = 200
-_WORD = re.compile(r"\S+")
+"""Possessive whitespace quantifiers keep the pattern linear on long whitespace."""
 
 
 def classify(
@@ -46,10 +50,9 @@ def classify(
 ) -> dict[str, Preservation]:
     """Assign a preservation level to every unit.
 
-    A unit is must-preserve for a structural reason (a user correction, an
-    identifier the user stated or one in a failure context, or a side of a
-    contradiction) regardless of policy. Otherwise its importance is compared
-    with the policy's thresholds; repetitive units are always compressible.
+    Explicit constraints, corrections, decisions, failure details, important
+    identifiers and contradictions are must-preserve regardless of policy.
+    Other units follow the policy's thresholds and repetition signal.
 
     Args:
         units: Units in history order.
@@ -82,14 +85,10 @@ def classify(
 
 
 def _sentence(text: str, match: re.Match[str]) -> str | None:
-    """Return the sentence or line containing ``match``, as whole words.
-
-    A sentence longer than the limit is narrowed to the words around the
-    match, so it stays short and still matches its source as whole words.
+    """Return the complete sentence or line containing ``match``.
 
     Returns:
-        The sentence with whitespace collapsed, or ``None`` when the matched
-        word alone exceeds the limit.
+        The sentence with whitespace collapsed, or ``None`` if it is empty.
     """
     start = max(
         text.rfind("\n", 0, match.start()),
@@ -102,21 +101,18 @@ def _sentence(text: str, match: re.Match[str]) -> str | None:
         if position >= 0
     ]
     end = min(ends) + 1 if ends else len(text)
-    words = [(word.end(), word.group()) for word in _WORD.finditer(text, start, end)]
-    first = next(index for index, (stop, _) in enumerate(words) if stop > match.start())
-    last, length = first + 1, len(words[first][1])
-    if length > _SENTENCE_LIMIT:
-        return None
-    while True:
-        before = length
-        if last < len(words) and length + 1 + len(words[last][1]) <= _SENTENCE_LIMIT:
-            length += 1 + len(words[last][1])
-            last += 1
-        if first > 0 and length + 1 + len(words[first - 1][1]) <= _SENTENCE_LIMIT:
-            first -= 1
-            length += 1 + len(words[first][1])
-        if length == before:
-            return " ".join(word for _, word in words[first:last])
+    return " ".join(text[start:end].split()) or None
+
+
+def _failure_evidence(unit: Unit) -> tuple[str, ...]:
+    if unit.kind == Kind.ERROR:
+        return (unit.text.strip(),) if unit.text.strip() else ()
+    return tuple(
+        line.strip()
+        for line, severity in zip(unit.text.splitlines(), unit.line_severities, strict=True)
+        if line.strip()
+        and (severity_rank(severity) >= HIGH_SEVERITY_RANK or mentions_failure(line))
+    )
 
 
 def extract_facts(
@@ -129,12 +125,10 @@ def extract_facts(
 ) -> tuple[Fact, ...]:
     """Collect the facts validation will require, in history order.
 
-    Facts come from must-preserve units: every identifier, each user correction
-    (required: the corrected value) and each standing instruction (required:
-    the instruction itself), plus both values of every contradiction. Facts
-    that earlier summaries recorded are carried forward unchanged. An
-    identifier that a user correction replaced is not restated on its own,
-    since the correction already records it.
+    Facts come from must-preserve units: identifiers, complete corrections,
+    instructions, decisions, failure evidence, code, source references and
+    conflicting values. Log failures from the same message are also recorded
+    in order. Earlier summary facts are carried forward unchanged.
 
     Args:
         units: Units in history order.
@@ -147,6 +141,7 @@ def extract_facts(
         Unique facts in history order.
     """
     facts: dict[str, Fact] = {}
+    failures: dict[int, list[str]] = {}
     replaced = {
         match.group("value").strip().casefold()
         for unit in units
@@ -172,15 +167,36 @@ def extract_facts(
             and (match := CORRECTION.search(text))
             and (sentence := _sentence(text, match))
         ):
-            value = _CORRECTED_VALUE.search(sentence)
-            required = (value.group("value").strip() if value else "") or sentence
-            add(Fact(f'User correction: "{sentence}"', (required,)))
+            add(Fact(f'User correction: "{sentence}"', (sentence,)))
         if (
             "active_constraint" in reasons
             and (match := CONSTRAINT.search(text))
             and (sentence := _sentence(text, match))
         ):
             add(Fact(f'User instruction: "{sentence}"', (sentence,)))
+        if (
+            "decision" in reasons
+            and (match := DECISION.search(text))
+            and (sentence := _sentence(text, match))
+        ):
+            add(Fact(f'Decision: "{sentence}"', (sentence,)))
+        if "failure_details" in reasons:
+            for evidence in _failure_evidence(unit):
+                add(Fact(f"Failure evidence: {evidence}", (evidence,)))
+                if unit.kind == Kind.LOG:
+                    failures.setdefault(unit.message_index, []).append(evidence)
+        if "code_evidence" in reasons and (code := unit.text.strip()):
+            add(Fact(f"Code evidence:\n{code}", (code,)))
+        if "source_reference" in reasons:
+            urls = tuple(
+                identifier
+                for identifier in unit.identifiers
+                if identifier.startswith(("http://", "https://"))
+            )
+            for line in unit.text.splitlines():
+                if any(url in line for url in urls):
+                    evidence = line.strip()
+                    add(Fact(f"Source evidence: {evidence}", (evidence,)))
     for contradiction in contradictions:
         add(
             Fact(
@@ -189,4 +205,8 @@ def extract_facts(
                 (contradiction.value_a, contradiction.value_b),
             )
         )
+    for entries in failures.values():
+        if len(entries) > 1:
+            sequence = "\n".join(entries)
+            add(Fact(f"Failure sequence:\n{sequence}", (sequence,)))
     return tuple(facts.values())

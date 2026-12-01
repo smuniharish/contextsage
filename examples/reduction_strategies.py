@@ -14,6 +14,9 @@ from typing import TYPE_CHECKING, override
 from _shared import ScriptedModel
 
 from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     GroupedReduction,
     HierarchicalReduction,
@@ -21,7 +24,9 @@ from contextsage import (
     ModelBudget,
     ParsingOptions,
     ProtectedSpan,
+    ReductionConfig,
     SequentialReduction,
+    SummarizationRequest,
     TokenCounter,
 )
 
@@ -54,18 +59,19 @@ async def main() -> None:
     summary = ModelBudget(900)
     for strategy in (SequentialReduction(), HierarchicalReduction(), GroupedReduction()):
         async with ContextSummarizer(
-            ScriptedModel("Concise summary."),
-            target_budget=target,
-            summary_budget=summary,
-            token_counter=counter,
-            strategy=strategy,
-            summary_prompt="Summarize:\n{messages}",
-            parsing=ParsingOptions(code_detector=None),
-            validation_enabled=False,
-            max_concurrency=2,
+            ContextSageConfig(
+                model=ScriptedModel("Concise summary."),
+                budget=BudgetConfig(
+                    target=target, summary=summary, target_counter=counter, summary_counter=counter
+                ),
+                reduction=ReductionConfig(
+                    strategy=strategy, summary_prompt="Summarize:\n{messages}", max_concurrency=2
+                ),
+                analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+            )
         ) as engine:
-            result = await engine.summarize(messages)
-        if result is None:
+            result = await engine.summarize(SummarizationRequest(messages=messages))
+        if result.event is None:
             raise SystemExit("The history did not exceed the target budget.")
         if result.event.output_tokens > target.available_tokens:
             raise SystemExit("The rewritten history exceeded the target budget.")

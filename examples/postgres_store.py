@@ -31,10 +31,20 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 from _shared import DEMO_BUDGET, ScriptedModel
-from agxai import Execution, ProvenanceLink, ProvenanceStore, StoreFilter
+from agxai import Execution, ProvenanceLink, ProvenanceStore, StoreFilter, XAIRuntime
 from agxai.core import XAIEvent
 
-from contextsage import ContextSummarizer, Message, create_agxai_runtime
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    LineageDeletion,
+    LineageQuery,
+    Message,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Sequence
@@ -333,22 +343,30 @@ async def summarize_conversation(dsn: str) -> str:
     """Summarize a conversation twice and return the latest summary ID."""
     store = PostgresProvenanceStore(dsn)
     await store.open()
-    runtime = create_agxai_runtime(application_id="claims", tenant_id="acme", store=store)
+    runtime = XAIRuntime(application_id="claims", tenant_id="acme")
+    runtime.register(ProvenanceStore, store)
     try:
         async with ContextSummarizer(
-            ScriptedModel("Summary of the claim discussion."),
-            target_budget=DEMO_BUDGET,
-            summary_budget=DEMO_BUDGET,
-            trigger=("messages", 5),
-            keep=("messages", 2),
-            runtime=runtime,
+            ContextSageConfig(
+                model=ScriptedModel("Summary of the claim discussion."),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("messages", 5), keep=("messages", 2)),
+                runtime=runtime,
+            )
         ) as summarizer:
             history = turn(1) + turn(2) + turn(3)
             summary_id = ""
             for more in ([], turn(4) + turn(5)):
                 history += more
-                result = await summarizer.summarize(history, thread_id=THREAD)
-                if result is None or result.event.summary_id is None:
+                result = await summarizer.summarize(
+                    SummarizationRequest(messages=history, thread_id=THREAD)
+                )
+                if result.event is None or result.event.summary_id is None:
                     raise SystemExit("The history did not trigger summarization.")
                 history = list(result.messages)
                 summary_id = result.event.summary_id
@@ -365,12 +383,22 @@ async def audit(dsn: str, summary_id: str) -> None:
     """Read the lineage back through a new store and runtime."""
     store = PostgresProvenanceStore(dsn)
     await store.open(create_schema=False)
-    runtime = create_agxai_runtime(application_id="claims", tenant_id="acme", store=store)
+    runtime = XAIRuntime(application_id="claims", tenant_id="acme")
+    runtime.register(ProvenanceStore, store)
     try:
         async with ContextSummarizer(
-            ScriptedModel("unused"), target_budget=DEMO_BUDGET, runtime=runtime
+            ContextSageConfig(
+                model=ScriptedModel("unused"),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                runtime=runtime,
+            )
         ) as summarizer:
-            links = await summarizer.lineage(summary_id, thread_id=THREAD)
+            links = await summarizer.lineage(LineageQuery(summary_id=summary_id, thread_id=THREAD))
             print(f"lineage read back from PostgreSQL: {len(links)} links")
             for link in links:
                 source = str(link.source_id).removeprefix(f"{THREAD}-")
@@ -380,7 +408,7 @@ async def audit(dsn: str, summary_id: str) -> None:
                     "latest summary" if str(link.target_id) == summary_id else "earlier summary"
                 )
                 print(f"  {source} -> {target}")
-            deleted = await summarizer.delete_lineage(thread_id=THREAD)
+            deleted = await summarizer.delete_lineage(LineageDeletion(thread_id=THREAD))
             print(f"deleted {deleted} records of the thread")
     finally:
         await runtime.close()

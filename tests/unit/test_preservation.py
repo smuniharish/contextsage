@@ -13,7 +13,6 @@ from contextsage import (
 from contextsage._pipeline.importance import score
 from contextsage._pipeline.models import Importance, Preservation, Unit
 from contextsage._pipeline.preservation import (
-    _CORRECTED_VALUE,
     _REPLACED_VALUE,
     _sentence,
     classify,
@@ -45,7 +44,7 @@ def unit(text: str = "text", role: str = "assistant", index: int = 0) -> Unit:
     )
 
 
-async def test_corrections_are_must_preserve_with_the_corrected_value_required():
+async def test_corrections_are_must_preserve_with_the_complete_sentence_required():
     decomposed, levels, facts = await analyze(
         [
             user("Process the order for customer 123.", id="h1"),
@@ -56,7 +55,7 @@ async def test_corrections_are_must_preserve_with_the_corrected_value_required()
     assert (
         Fact(
             'User correction: "No, use customer 456 instead of customer 123."',
-            ("customer 456",),
+            ("No, use customer 456 instead of customer 123.",),
         )
         in facts
     )
@@ -88,13 +87,13 @@ async def test_constraints_become_instruction_facts():
     )
 
 
-async def test_maximum_compression_keeps_old_instructions_compressible():
+async def test_all_policies_preserve_old_instructions():
     messages = [
         user("You must always cite sources.", id="h0"),
         *(assistant(f"Answer {index}.", id=f"a{index}") for index in range(5)),
     ]
     decomposed, levels, _ = await analyze(messages, MaximumCompressionPolicy())
-    assert levels[decomposed[0].unit_id] is Preservation.SHOULD
+    assert levels[decomposed[0].unit_id] is Preservation.MUST
     decomposed, levels, _ = await analyze(messages, BalancedPolicy())
     assert levels[decomposed[0].unit_id] is Preservation.MUST
 
@@ -187,40 +186,38 @@ async def test_carried_facts_come_first_unless_a_correction_replaced_them():
     assert old_customer not in facts
 
 
-async def test_long_sentences_are_trimmed_at_a_word_boundary():
+async def test_long_corrections_are_not_truncated():
     text = "No, use " + "very " * 80 + "long value instead."
     message = user(text, id="h")
     _, _, facts = await analyze([message])
     (correction,) = [fact for fact in facts if fact.statement.startswith("User correction")]
-    assert len(correction.statement) <= len('User correction: ""') + 200
-    assert correction.statement.endswith('very"')
+    assert correction.required == (text,)
     assert validate([message], (correction,)).missing == ()
 
 
-async def test_long_sentences_narrow_to_the_words_around_the_match():
+async def test_long_instructions_are_not_truncated():
     text = "note " * 100 + "you must never refund more than 500 dollars"
     message = user(text, id="h")
     _, _, facts = await analyze([message])
     (instruction,) = [fact for fact in facts if fact.statement.startswith("User instruction")]
     (sentence,) = instruction.required
     assert sentence.endswith("you must never refund more than 500 dollars")
-    assert len(sentence) <= 200
+    assert sentence == text
     assert validate([message], (instruction,)).missing == ()
 
 
-async def test_a_matched_word_longer_than_the_limit_gives_no_sentence():
+async def test_long_words_do_not_silently_discard_instructions():
     text = "x" * 300
     match = re.match("x", text)
     assert match is not None
-    assert _sentence(text, match) is None
+    assert _sentence(text, match) == text
     long_words = f"{'x' * 300}-must {'x' * 300}-instead of y"
     _, _, facts = await analyze([user(long_words, id="h")])
-    assert not any(fact.statement.startswith("User ") for fact in facts)
+    assert any(fact.statement.startswith("User ") for fact in facts)
 
 
 def test_value_patterns_are_linear_on_long_whitespace():
     spaces = " " * 10_000
     start = time.perf_counter()
     assert _REPLACED_VALUE.search(f"instead of{spaces}{'x' * 70}") is None
-    assert _CORRECTED_VALUE.search(f"use{spaces}{'x' * 70}") is None
     assert time.perf_counter() - start < 0.5

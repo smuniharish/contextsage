@@ -24,6 +24,7 @@ class Kind:
     CODE: Final = "code"
     TABLE: Final = "table"
     ERROR: Final = "error"
+    UNPARSED: Final = "unparsed"
 
 
 SUMMARY_ROLE: Final = "summary"

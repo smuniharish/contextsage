@@ -12,9 +12,6 @@ if TYPE_CHECKING:
 
     from contextsage.messages import Fact, Message
 
-SEPARATOR = "\0"
-"""Joins canonical message texts so that no match spans two messages."""
-
 
 @dataclass(frozen=True, slots=True)
 class ValidationResult:
@@ -85,6 +82,6 @@ def validate(messages: Sequence[Message], facts: Sequence[Fact]) -> ValidationRe
     Returns:
         What is missing, if anything.
     """
-    text = SEPARATOR.join(canonical(message.content) for message in messages)
-    missing = tuple(fact for fact in facts if not is_stated(fact, text))
+    texts = tuple(canonical(message.content) for message in messages)
+    missing = tuple(fact for fact in facts if not any(is_stated(fact, text) for text in texts))
     return ValidationResult(missing, orphaned_tool_results(messages))

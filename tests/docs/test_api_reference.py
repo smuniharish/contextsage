@@ -15,9 +15,8 @@ BLOCKS = generate_api_reference.code_blocks(PAGE)
 
 def test_the_committed_reference_is_current():
     committed = (DOCS / "reference" / "index.md").read_text(encoding="utf-8")
-    assert committed.replace("\r\n", "\n") == PAGE, (
-        "the API reference is stale; run: python scripts/generate_api_reference.py"
-    )
+    stale = "the API reference is stale; run: python scripts/generate_api_reference.py"
+    assert committed.replace("\r\n", "\n") == PAGE, stale
 
 
 def test_every_exported_name_has_one_entry():

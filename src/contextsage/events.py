@@ -7,21 +7,19 @@ from typing import Literal
 
 __all__ = ["RecoveryStatus", "SummarizationEvent", "ValidationStatus"]
 
-type ValidationStatus = Literal["passed", "failed_recovered", "disabled"]
+type ValidationStatus = Literal["passed", "failed_recovered"]
 """Outcome of checking the rewritten history.
 
 - ``passed``: every must-preserve fact survived and every tool result still
   follows its tool call. Compaction alone always passes, because it never
   removes must-preserve content.
 - ``failed_recovered``: facts were missing and ContextSage restated them.
-- ``disabled``: validation is turned off (``validation_enabled=False``).
-  Budget, tool-structure and explicit exact-text checks remain enabled.
 """
 
 type RecoveryStatus = Literal["none_needed", "restated_facts"]
 """What ContextSage did after successful validation.
 
-- ``none_needed``: nothing was missing, or validation is disabled.
+- ``none_needed``: nothing was missing.
 - ``restated_facts``: missing facts were added verbatim to the summary message.
 """
 

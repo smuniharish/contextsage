@@ -17,7 +17,13 @@ from deepagents import HarnessProfile, create_deep_agent, register_harness_profi
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 
-from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
+from contextsage import BudgetConfig, ContextSageConfig, ReductionConfig
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 
 
 @tool
@@ -41,12 +47,19 @@ async def main() -> None:
     async with chat_model() as model:
         sink = EventCollector()
         middleware = IntelligentSummarizationMiddleware(
-            model,
-            target_budget=live_budget(),
-            same_model_budget=True,
-            trigger=("tokens", 2_000),
-            keep=("messages", 6),
-            sink=sink,
+            LangChainMiddlewareConfig(
+                context=ContextSageConfig(
+                    model=LangChainSummaryModel(model),
+                    budget=BudgetConfig(
+                        target=live_budget(),
+                        summary=live_budget(),
+                        target_counter=LangChainTokenCounter(),
+                        summary_counter=LangChainTokenCounter(),
+                    ),
+                    reduction=ReductionConfig(trigger=("tokens", 2_000), keep=("messages", 6)),
+                    sink=sink,
+                )
+            )
         )
         agent = create_deep_agent(
             model=model,

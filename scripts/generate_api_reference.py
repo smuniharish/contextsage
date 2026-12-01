@@ -71,6 +71,13 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Configuration and events",
         PACKAGE,
         (
+            "ContextSageConfig",
+            "BudgetConfig",
+            "ReductionConfig",
+            "AnalysisConfig",
+            "SummarizationRequest",
+            "LineageQuery",
+            "LineageDeletion",
             "ParsingOptions",
             "default_patterns",
             "SummarizationEvent",
@@ -94,15 +101,16 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        "Errors and agxai",
+        "Errors",
         PACKAGE,
-        ("ContextSageError", "ConfigurationError", "ReductionError", "create_agxai_runtime"),
+        ("ContextSageError", "ConfigurationError", "ReductionError"),
     ),
     (
         "Optional LangChain integration",
         LANGCHAIN,
         (
             "IntelligentSummarizationMiddleware",
+            "LangChainMiddlewareConfig",
             "LangChainAdapter",
             "LangChainSummaryModel",
             "LangChainTokenCounter",

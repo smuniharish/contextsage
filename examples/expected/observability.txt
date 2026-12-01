@@ -9,11 +9,11 @@ log record 'contextsage summarization':
   "overflow_tokens": 0,
   "prepared_tokens": 111,
   "output_messages": 3,
-  "output_tokens": 55,
-  "compression_ratio": 0.03428927680798005,
+  "output_tokens": 71,
+  "compression_ratio": 0.0442643391521197,
   "compacted_units": 1,
   "must_preserve_units": 2,
-  "must_preserve_facts": 2,
+  "must_preserve_facts": 3,
   "content_kinds": {
     "log": 2,
     "text": 4
@@ -33,8 +33,8 @@ alert: recovery 'restated_facts' after 6 messages >= 6
 OpenTelemetry metrics:
   contextsage.summarizations: 1
   contextsage.input_tokens: sum=1604
-  contextsage.output_tokens: sum=55
-  contextsage.compression_ratio: sum=0.03428927680798005
+  contextsage.output_tokens: sum=71
+  contextsage.compression_ratio: sum=0.0442643391521197
   contextsage.compacted_units: 1
   contextsage.model_calls: sum=1
   contextsage.reduction_passes: sum=1

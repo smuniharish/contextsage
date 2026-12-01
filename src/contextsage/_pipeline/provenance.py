@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 
-from agxai import ExecutionContext, MemoryOperation, ProvenanceLink, ProvenanceStore
+from agxai import ExecutionContext, MemoryInput, MemoryOperation, ProvenanceLink, ProvenanceStore
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -69,26 +68,25 @@ class ProvenanceRecorder:
         context = self.context(thread_id, graph_id)
         store = self.store
         try:
-            async with asyncio.TaskGroup() as group:
-                for source_id in source_ids:
-                    group.create_task(
-                        store.write(
-                            ProvenanceLink(
-                                source_id=source_id,
-                                target_id=summary_id,
-                                relation=RELATION,
-                                context=context,
-                                metadata={"recorded_by": MEMORY_NAMESPACE},
-                            )
-                        )
+            for source_id in source_ids:
+                await store.write(
+                    ProvenanceLink(
+                        source_id=source_id,
+                        target_id=summary_id,
+                        relation=RELATION,
+                        context=context,
+                        metadata={"recorded_by": MEMORY_NAMESPACE},
                     )
+                )
             run = self.runtime.current_run
             if run is not None:
                 await self.runtime.record_memory(
-                    summary_id,
-                    MemoryOperation.WRITE,
-                    namespace=MEMORY_NAMESPACE,
-                    metadata=metadata,
+                    MemoryInput(
+                        memory_id=summary_id,
+                        operation=MemoryOperation.WRITE,
+                        namespace=MEMORY_NAMESPACE,
+                        metadata=metadata,
+                    ),
                     run=run,
                 )
         except Exception:

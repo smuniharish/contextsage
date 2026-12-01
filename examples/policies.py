@@ -17,7 +17,10 @@ import json
 from _shared import DEMO_BUDGET, ScriptedModel
 
 from contextsage import (
+    AnalysisConfig,
     BalancedPolicy,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     JSONCompaction,
     MaximumCompressionPolicy,
@@ -25,6 +28,9 @@ from contextsage import (
     Message,
     PreservationPolicy,
     PreservationThresholds,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
     ToolCall,
 )
 
@@ -66,15 +72,20 @@ async def main() -> None:
     ]
     for policy in policies:
         async with ContextSummarizer(
-            ScriptedModel("unused"),
-            target_budget=DEMO_BUDGET,
-            summary_budget=DEMO_BUDGET,
-            trigger=("tokens", 200),
-            keep=("messages", 20),
-            policy=policy,
+            ContextSageConfig(
+                model=ScriptedModel("unused"),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("tokens", 200), keep=("messages", 20)),
+                analysis=AnalysisConfig(policy=policy),
+            )
         ) as summarizer:
-            result = await summarizer.summarize(HISTORY)
-        if result is None:
+            result = await summarizer.summarize(SummarizationRequest(messages=HISTORY))
+        if result.event is None:
             raise SystemExit("The tool result was not compacted.")
         compacted = result.messages[-1].content
         print(f"{policy.name} ({len(compacted)} characters, {policy.thresholds}):")

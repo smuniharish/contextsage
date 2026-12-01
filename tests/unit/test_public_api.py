@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from types import MappingProxyType
 from typing import override
 
 import pytest
@@ -10,12 +11,16 @@ from parsefabric.compression import Tokenizer
 
 import contextsage
 from contextsage import (
+    AnalysisConfig,
     BalancedPolicy,
     CompositeEventSink,
     ConfigurationError,
     EventSink,
+    Fact,
     FrameworkAdapter,
     JSONCompaction,
+    LineageDeletion,
+    LineageQuery,
     LoggingEventSink,
     MaximumCompressionPolicy,
     MaximumPreservationPolicy,
@@ -23,7 +28,10 @@ from contextsage import (
     OpenTelemetryEventSink,
     PreservationPolicy,
     PreservationThresholds,
+    ReductionConfig,
     SummarizationEvent,
+    SummarizationRequest,
+    SummaryLineage,
     TokenizerTokenCounter,
     ToolCall,
 )
@@ -88,10 +96,78 @@ def test_version_and_public_names():
 
 
 def test_messages_validate_role_and_content():
-    with pytest.raises(ValueError, match="role"):
+    with pytest.raises(ConfigurationError, match="role"):
         Message("bot", "x")  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="content"):
+    with pytest.raises(ConfigurationError, match="content"):
         Message("user", ["x"])  # type: ignore[arg-type]
+    with pytest.raises(ConfigurationError, match="id"):
+        Message("user", "x", id=[])  # type: ignore[arg-type]
+    with pytest.raises(ConfigurationError, match="tool_calls"):
+        Message("user", "x", tool_calls=(ToolCall("c", "read"),))
+    with pytest.raises(ConfigurationError, match="rewritable"):
+        Message("user", "x", rewritable=1)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("build", "message"),
+    [
+        (lambda: ToolCall(1, "read"), "id and name"),  # type: ignore[arg-type]
+        (lambda: ToolCall("c", "read", ["q"]), "arguments"),  # type: ignore[arg-type]
+        (lambda: Fact(" ", ("x",)), "statement"),
+        (lambda: SummaryLineage(1), "summary_id"),  # type: ignore[arg-type]
+        (lambda: SummaryLineage("s", generation=True), "generation"),
+        (lambda: SummaryLineage("s", source_summary_ids=("",)), "source_summary_ids"),
+        (lambda: SummaryLineage("s", facts=["f"]), "facts"),  # type: ignore[arg-type]
+        (lambda: SummaryLineage("s", protected_texts=("",)), "protected_texts"),
+        (lambda: Message("user", "x", name=1), "name"),  # type: ignore[arg-type]
+        (lambda: Message("assistant", "x", tool_calls=[]), "tool_calls"),  # type: ignore[arg-type]
+        (lambda: Message("tool", "x", tool_call_id=1), "tool_call_id"),  # type: ignore[arg-type]
+        (lambda: Message("user", "x", lineage={}), "lineage"),  # type: ignore[arg-type]
+    ],
+)
+def test_message_models_reject_malformed_fields(build, message):
+    with pytest.raises(ConfigurationError, match=message):
+        build()
+
+
+def test_reduction_triggers_are_frozen_copies():
+    single = {"tokens": 10}
+    several = [("messages", 4), {"fraction": 0.5}]
+    config = ReductionConfig(trigger=single)
+    multiple = ReductionConfig(trigger=several)
+    single["tokens"] = 1
+    several.clear()
+    assert config.trigger == {"tokens": 10}
+    assert isinstance(config.trigger, MappingProxyType)
+    assert multiple.trigger == (("messages", 4), {"fraction": 0.5})
+    assert isinstance(multiple.trigger, tuple)
+    assert isinstance(multiple.trigger[1], MappingProxyType)
+
+
+@pytest.mark.parametrize(
+    ("build", "message"),
+    [
+        (lambda: AnalysisConfig(identifier_patterns="ID-\\d+"), "identifier_patterns"),  # type: ignore[arg-type]
+        (lambda: AnalysisConfig(identifier_patterns=["ID-\\d+"]), "identifier_patterns"),  # type: ignore[list-item]
+        (lambda: SummarizationRequest(messages="hello"), "sequence"),  # type: ignore[arg-type]
+        (
+            lambda: SummarizationRequest(
+                messages=[Message("user", "a", id="1"), Message("user", "b", id="1")]
+            ),
+            "unique",
+        ),
+        (lambda: LineageQuery(summary_id=" "), "summary_id"),
+        (lambda: LineageDeletion(thread_id=""), "thread_id"),
+    ],
+)
+def test_requests_and_analysis_reject_invalid_input(build, message):
+    with pytest.raises(ConfigurationError, match=message):
+        build()
+
+
+def test_facts_reject_empty_requirements():
+    with pytest.raises(ConfigurationError, match="required"):
+        Fact("instruction", ("",))
 
 
 def test_native_objects_are_ignored_by_equality():

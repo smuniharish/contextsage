@@ -10,10 +10,10 @@ description: >-
   not use it to build an agent framework, retrieval system, or memory API.
 license: Apache-2.0
 compatibility: >-
-  Python 3.12 or newer with contextsage 1.x installed. Install
+  Python 3.12 or newer with contextsage 2.x installed. Install
   contextsage[langchain] only when the adapter integrates LangChain.
 metadata:
-  version: "1.0.1"
+  version: "2.0.0"
   documentation: "https://contextsage.readthedocs.io/en/latest/guide/integrations/"
 ---
 
@@ -28,15 +28,15 @@ need; do not add a parallel extension interface.
 | Requirement | Component |
 | --- | --- |
 | Adapt messages from Agno, CrewAI or an in-house loop | `FrameworkAdapter[NativeT]` |
-| Generate summaries | parsefabric `LanguageModel` passed to `ContextSummarizer` |
-| Count tokens | ContextSage `TokenCounter`, or parsefabric `Tokenizer` with `TokenizerTokenCounter` |
-| Change content recognition | parsefabric `Pattern`, `Parser`, `JSONCodec`, `CodeDetector` and `ParsingOptions` |
+| Generate summaries | parsefabric `LanguageModel` passed as `ContextSageConfig(model=...)` |
+| Count tokens | ContextSage `TokenCounter`, or parsefabric `Tokenizer` with `TokenizerTokenCounter`, in `BudgetConfig` |
+| Change content recognition | parsefabric `Pattern`, `Parser`, `JSONCodec`, `CodeDetector` and `ParsingOptions` in `AnalysisConfig` |
 | Change parsing execution or lifecycle telemetry | parsefabric `ExecutionBackend` or `ObservabilitySink` in `ParsingOptions` |
-| Change importance and JSON compaction | ContextSage `PreservationPolicy` |
+| Change importance and JSON compaction | ContextSage `PreservationPolicy` in `AnalysisConfig` |
 | Assign task or source groups | ContextSage `GroupingPolicy` with `GroupedReduction` |
-| Plan custom bounded reduction | ContextSage `ReductionStrategy` and `ReductionPlan` |
-| Export summary events | ContextSage `EventSink` |
-| Persist summary lineage | agxai `ProvenanceStore`, registered through `create_agxai_runtime` |
+| Plan custom bounded reduction | ContextSage `ReductionStrategy` and `ReductionPlan` in `ReductionConfig` |
+| Export summary events | ContextSage `EventSink` in `ContextSageConfig` |
+| Persist summary lineage | agxai `ProvenanceStore`, registered on the `XAIRuntime` passed as `ContextSageConfig(runtime=...)` |
 | Change other agxai capabilities | `ObservabilityProvider`, `AttributionEngine`, `ExplanationEngine`, `PolicyProvider`, `CapturePolicy`, `XAIPlugin`, or custom state capture |
 
 The [integration guide](https://contextsage.readthedocs.io/en/latest/guide/integrations/)
@@ -56,8 +56,10 @@ demonstrates implementations.
    framework metadata or checkpoint state. Metadata changes require an update
    even when content is unchanged.
 4. For a custom store, implement agxai's `ProvenanceStore` ABC and follow its
-   store contract. Pass it to `create_agxai_runtime(store=...)`; ContextSage
-   does not define a separate database-store API.
+   store contract. Register it with `runtime.register(ProvenanceStore, store)`
+   on an `agxai.XAIRuntime` and pass that runtime as
+   `ContextSageConfig(runtime=...)`; ContextSage does not define a separate
+   database-store API, and it never closes a runtime you supply.
 5. Add contract-focused tests using a disposable store or scripted component.
    Test close/flush ownership, ordering, retries and failure behavior where
    they apply.
@@ -95,8 +97,8 @@ demonstrates implementations.
   the documented subclass.
 - Keep ContextSage event sinks and parsefabric lifecycle sinks distinct; they
   receive different event models.
-- Configure agxai through `create_agxai_runtime` so component type checks and
-  registration remain consistent.
+- Configure agxai with agxai's own `XAIRuntime` and `register` API; agxai
+  validates component types when they are registered.
 - Keep data-minimization and error behavior explicit. Events must not contain
   conversation content or credentials.
 

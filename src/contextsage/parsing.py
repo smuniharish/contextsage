@@ -14,6 +14,7 @@ import asyncio
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 from parsefabric import JSONCodec, ParseEngine, Parser
@@ -35,8 +36,7 @@ _LEVEL = (
     r"CRIT(?:ICAL)?|FATAL|ALERT|EMERG(?:ENCY)?|PANIC)"
 )
 _ISO_TIMESTAMP = (
-    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?"
-    r"(?:Z|[+-]\d{2}:?\d{2})?"
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?" r"(?:Z|[+-]\d{2}:?\d{2})?"
 )
 _MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 _SYSLOG_TIMESTAMP = rf"{_MONTH} {{1,2}}\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}}"
@@ -172,18 +172,27 @@ class ParsingOptions:
             or not all(isinstance(pattern, Pattern) for pattern in self.patterns)
         ):
             raise ConfigurationError("patterns must be a sequence of parsefabric Patterns")
-        if isinstance(self.routes, str) or not all(
-            isinstance(route, tuple)
-            and len(route) == 2
-            and isinstance(route[0], Pattern)
-            and _parser_or_name(route[1])
-            for route in self.routes
+        if (
+            isinstance(self.routes, (str, bytes))
+            or not isinstance(self.routes, Sequence)
+            or not all(
+                isinstance(route, tuple)
+                and len(route) == 2
+                and isinstance(route[0], Pattern)
+                and _parser_or_name(route[1])
+                for route in self.routes
+            )
         ):
             raise ConfigurationError("routes must be (Pattern, Parser or parser name) pairs")
         if not isinstance(self.fence_routes, Mapping) or not all(
-            _parser_or_name(parser) for parser in self.fence_routes.values()
+            isinstance(tag, str) and tag and _parser_or_name(parser)
+            for tag, parser in self.fence_routes.items()
         ):
             raise ConfigurationError("fence_routes must map language tags to parsers or names")
+        if self.patterns is not None:
+            object.__setattr__(self, "patterns", tuple(self.patterns))
+        object.__setattr__(self, "routes", tuple(self.routes))
+        object.__setattr__(self, "fence_routes", MappingProxyType(dict(self.fence_routes)))
         named = any(isinstance(parser, str) for _, parser in self.routes) or any(
             isinstance(parser, str) for parser in self.fence_routes.values()
         )
@@ -254,7 +263,7 @@ class ParsingOptions:
 
     def build_engine(self) -> ParseEngine:
         """Return the parsefabric engine that reports to `sink`."""
-        return ParseEngine(self.sink)
+        return ParseEngine(backend=self.backend, sink=self.sink)
 
     async def _resolve(self, parser: Parser[Aggregate] | str) -> Parser[Aggregate]:
         if isinstance(parser, Parser):

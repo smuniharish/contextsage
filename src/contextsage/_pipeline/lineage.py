@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from contextsage._pipeline.validation import canonical, is_stated
+from contextsage.errors import ReductionError
 from contextsage.messages import Message, SummaryLineage
 
 if TYPE_CHECKING:
@@ -70,13 +71,15 @@ def stamp(
 def carried_facts(messages: Sequence[Message]) -> tuple[Fact, ...]:
     """Return the facts recorded by the summaries in ``messages``, in order.
 
-    A recorded fact whose own statement does not satisfy it, for example from
-    an edited checkpoint, is skipped.
+    A malformed fact, for example from an edited checkpoint, fails instead of
+    silently dropping its preservation requirement.
     """
-    return tuple(
-        fact
-        for message in messages
-        if message.lineage is not None
-        for fact in message.lineage.facts
-        if is_stated(fact, canonical(fact.statement))
-    )
+    facts: list[Fact] = []
+    for message in messages:
+        if message.lineage is None:
+            continue
+        for fact in message.lineage.facts:
+            if not is_stated(fact, canonical(fact.statement)):
+                raise ReductionError("summary lineage contains an inconsistent fact")
+            facts.append(fact)
+    return tuple(facts)

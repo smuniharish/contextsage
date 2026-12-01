@@ -25,7 +25,18 @@ from parsefabric.patterns import RegexPattern
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from contextsage import ContextSummarizer, Message, ParsingOptions, ToolCall
+from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    Message,
+    ParsingOptions,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+    ToolCall,
+)
 
 
 class SQLParser(Parser):
@@ -93,17 +104,25 @@ async def main() -> None:
         routes=[(RegexPattern("select", r"(?i)^\s*(SELECT|WITH)\b"), sql)],
         fence_routes={"sql": sql},
     )
-    for label, parsing in (("built-in parsing only", None), ("with the SQL parser", with_sql)):
+    for label, parsing in (
+        ("built-in parsing only", ParsingOptions()),
+        ("with the SQL parser", with_sql),
+    ):
         async with ContextSummarizer(
-            ScriptedModel("The user asked why the orders query is slow."),
-            target_budget=DEMO_BUDGET,
-            summary_budget=DEMO_BUDGET,
-            trigger=("messages", 2),
-            keep=("messages", 1),
-            parsing=parsing,
+            ContextSageConfig(
+                model=ScriptedModel("The user asked why the orders query is slow."),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("messages", 2), keep=("messages", 1)),
+                analysis=AnalysisConfig(parsing=parsing),
+            )
         ) as summarizer:
-            result = await summarizer.summarize(HISTORY)
-        if result is None:
+            result = await summarizer.summarize(SummarizationRequest(messages=HISTORY))
+        if result.event is None:
             raise SystemExit("The history did not trigger summarization.")
         print(f"{label}: {result.event.content_kinds}")
 

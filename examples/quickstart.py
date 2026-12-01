@@ -4,9 +4,9 @@ Run: python examples/quickstart.py
 
 ContextSage works on `contextsage.Message` objects, so it fits any agent
 framework. The history below has a large tool result that pushes it past the
-trigger. ContextSage compacts the repetitive log and JSON in that result, the
-summary model summarizes the older messages, and ContextSage checks that the
-incident and transaction IDs survived.
+trigger. ContextSage compacts repetitive content in that result, the summary model
+summarizes the older messages, and ContextSage checks that the incident,
+transaction and failure details survived.
 """
 
 from __future__ import annotations
@@ -16,7 +16,16 @@ import json
 
 from _shared import DEMO_BUDGET, ScriptedModel, show_history
 
-from contextsage import ContextSummarizer, Message, ToolCall
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    Message,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+    ToolCall,
+)
 
 LOG = "".join(
     f"2026-10-04T03:{index // 60:02d}:{index % 60:02d}Z INFO payments-worker processing queue\n"
@@ -41,18 +50,26 @@ HISTORY = [
 
 async def main() -> None:
     model = ScriptedModel(
-        "The payments outage INC-9931 was traced to transaction TX-991 and a "
-        "saturated connection pool."
+        "Investigate the payments outage. "
+        "Incident INC-9931: elevated latency on the payments service.\n"
+        "2026-10-04T04:00:00Z ERROR connection pool exhausted for TX-991"
     )
     async with ContextSummarizer(
-        model,
-        target_budget=DEMO_BUDGET,
-        summary_budget=DEMO_BUDGET,
-        trigger=("tokens", 2_000),
-        keep=("messages", 2),
+        ContextSageConfig(
+            model=model,
+            budget=BudgetConfig(
+                target=DEMO_BUDGET,
+                summary=DEMO_BUDGET,
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("tokens", 2_000), keep=("messages", 2)),
+        )
     ) as summarizer:
-        result = await summarizer.summarize(HISTORY, thread_id="incident-9931")
-    if result is None:
+        result = await summarizer.summarize(
+            SummarizationRequest(messages=HISTORY, thread_id="incident-9931")
+        )
+    if result.event is None:
         raise SystemExit("The history did not trigger summarization.")
 
     print("History after summarization:")

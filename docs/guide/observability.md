@@ -10,15 +10,18 @@ message text, tool output, group labels or credentials.
 ## Event sinks
 
 By default, `LoggingEventSink` writes structured events to the `contextsage`
-logger. Supply an `EventSink` ABC implementation to send events elsewhere:
+logger. Supply an `EventSink` ABC implementation as `ContextSageConfig.sink`
+to send events elsewhere:
 
 ```python
-async def summarize_with_sink(model, my_sink, messages, target_budget, summary_budget):
-    async with ContextSummarizer(
-        model, sink=my_sink, target_budget=target_budget, summary_budget=summary_budget
-    ) as summarizer:
-        result = await summarizer.summarize(messages)
-    return result
+from dataclasses import replace
+
+from contextsage import ContextSummarizer, SummarizationRequest
+
+
+async def summarize_with_sink(config, my_sink, messages):
+    async with ContextSummarizer(replace(config, sink=my_sink)) as summarizer:
+        return await summarizer.summarize(SummarizationRequest(messages=messages))
 ```
 
 `EventSink.emit` is asynchronous. Optional `flush` and `close` methods can

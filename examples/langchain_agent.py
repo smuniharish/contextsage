@@ -22,7 +22,14 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import tool
 
-from contextsage.integrations.langchain import LINEAGE_KEY, IntelligentSummarizationMiddleware
+from contextsage import BudgetConfig, ContextSageConfig, ReductionConfig
+from contextsage.integrations.langchain import (
+    LINEAGE_KEY,
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 
 
 def is_summary(message: BaseMessage) -> bool:
@@ -57,17 +64,25 @@ async def main() -> None:
         "INC-9931 is caused by connection pool exhaustion while settling TX-991.",
     )
     summary_model = scripted_chat_model(
-        "The user asked to investigate the payments outage INC-9931; the incident "
-        "report shows transaction TX-991 failing on a saturated connection pool."
+        "Investigate the payments outage INC-9931. "
+        "Incident INC-9931: elevated latency on the payments service.\n"
+        "2026-10-04T04:00:00Z ERROR connection pool exhausted for TX-991"
     )
     sink = EventCollector()
     middleware = IntelligentSummarizationMiddleware(
-        summary_model,
-        target_budget=DEMO_BUDGET,
-        summary_budget=DEMO_BUDGET,
-        trigger=("tokens", 2_000),
-        keep=("messages", 2),
-        sink=sink,
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(summary_model),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=LangChainTokenCounter(),
+                    summary_counter=LangChainTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("tokens", 2_000), keep=("messages", 2)),
+                sink=sink,
+            )
+        )
     )
     agent = create_agent(model=agent_model, tools=[incident_report], middleware=[middleware])
     try:

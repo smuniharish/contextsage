@@ -14,19 +14,21 @@ DEFAULT_IDENTIFIER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
     re.compile(r"\b[A-Z]{2,6}-\d{3,}\b"),
     re.compile(
-        r"\b(?:req|request|trace|span|correlation|txn|transaction|order|session)"
-        r"[_-]?id\s*[:=]\s*[\"']?[\w-]+",
+        r"[\"']?\b(?:req|request|trace|span|correlation|txn|transaction|order|session|"
+        r"customer|account|invoice|ticket|incident)[_-]?id\b[\"']?\s*[:=]\s*"
+        r"[\"']?[\w-]+[\"']?",
         re.IGNORECASE,
     ),
     re.compile(r"\b(?:customer|order|account|invoice|ticket|incident)\s+#?\d+\b", re.IGNORECASE),
+    re.compile(r"https?://[^\s<>\"')\]]*[^\s<>\"')\].,;:]"),
 )
-"""Built-in identifier formats: UUIDs, ``ABC-123`` keys, ``request_id=...``
-assignments and phrases such as ``customer 456``."""
+"""Built-in identifiers, key-value ID assignments, source URLs and numbered entities."""
 
 _FAILURE = re.compile(
     r"\b(?<!\bno )(?<!\bzero )(?<!\bwithout )(?<!\bnot )"
     r"(?:fail(?:s|ed|ing|ure|ures)?|errors?|exceptions?|crash(?:es|ed)?|"
     r"timed out|timeouts?|outages?|incidents?|root cause|panic(?:ked)?|"
+    r"oom|out of memory|restart(?:s|ed|ing)?|"
     r"denied|refused|unavailable|aborted)\b",
     re.IGNORECASE,
 )

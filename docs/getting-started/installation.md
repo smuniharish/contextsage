@@ -43,7 +43,7 @@ print(contextsage.__version__)
 Output:
 
 ```text
-1.0.1
+2.0.0
 ```
 
 ## Code detection
@@ -56,14 +56,16 @@ summarization. To verify availability during application startup:
 from contextsage import ContextSummarizer
 
 
-async def prepare_summarizer(model, target_budget):
-    async with ContextSummarizer(model, target_budget=target_budget) as summarizer:
+async def prepare_summarizer(config):
+    async with ContextSummarizer(config) as summarizer:
         await summarizer.prepare()
 ```
 
-`prepare()` raises `ConfigurationError` if the grammar resources cannot be
-loaded. For hosts where code detection is unnecessary or unavailable, pass
-`ParsingOptions(code_detector=None)` to the summarizer.
+`config` is your `ContextSageConfig`. `prepare()` raises `ConfigurationError`
+if the grammar resources cannot be loaded. For hosts where code detection is
+unnecessary or unavailable, pass
+`AnalysisConfig(parsing=ParsingOptions(code_detector=None))` as
+`ContextSageConfig.analysis`.
 
 ## Next steps
 

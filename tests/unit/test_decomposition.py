@@ -3,17 +3,17 @@ from __future__ import annotations
 import json
 
 import pytest
-from parsefabric import ParseContext, ParsedEvent, Parser, ParseResult
+from parsefabric import ParseContext, ParsedEvent, ParseIssue, Parser, ParseResult
 from parsefabric.builtins import TreeSitterCodeDetector
 from parsefabric.capabilities import ParserCapabilities
 from parsefabric.models import Evidence
 from parsefabric.patterns import RegexPattern
 
-from contextsage import Message, ParsingOptions
+from contextsage import Message, ParsingOptions, ReductionError
 from contextsage._pipeline.decomposition import Decomposer, _classify
 from contextsage._pipeline.models import Kind
 from contextsage._pipeline.signals import DEFAULT_IDENTIFIER_PATTERNS
-from tests.support.builders import NO_CODE, assistant, heartbeat_log, tool, units, user
+from tests.support.builders import NO_CODE, assistant, heartbeat_log, prepare, tool, units, user
 
 
 def result(content: str, message_id: str = "t1") -> Message:
@@ -65,8 +65,9 @@ async def test_json_log_records_take_their_level_as_severity():
     assert decomposed[0].has_error
 
 
-async def test_invalid_json_is_text():
-    assert await kinds('{"unterminated": [1, 2\nnot json at all') == [Kind.TEXT]
+async def test_invalid_json_is_reported_and_preserved_as_unparsed(caplog):
+    assert await kinds('{"unterminated": [1, 2\nnot json at all') == [Kind.UNPARSED]
+    assert "preserving its message verbatim" in caplog.text
 
 
 async def test_log_runs_split_by_severity_class():
@@ -123,13 +124,20 @@ async def test_identifiers_are_extracted_in_order_without_repeats():
 
 async def test_blank_messages_have_no_units():
     (unit,) = await units([user("   \n  ", id="h1"), user("hi", id="h2")])
-    assert (unit.unit_id, unit.message_index) == ("h2:0", 1)
+    assert (unit.unit_id, unit.message_index) == ("message-1:0", 1)
 
 
 async def test_unit_ids_fall_back_to_the_message_index():
     (unit,) = await units([user("hello")])
     assert unit.unit_id == "message-0:0"
     assert unit.message_index == 0
+
+
+async def test_duplicate_message_ids_cannot_collide_during_compaction():
+    messages = [user('{"a": [1, 2]}', id="same"), user('{"b": [3, 4]}', id="same")]
+    prepared = await prepare(messages)
+    assert [message.content for message in prepared.messages] == ['{"a":[1,2]}', '{"b":[3,4]}']
+    assert len({unit.unit_id for unit in prepared.analysis.units}) == 2
 
 
 class SQLParser(Parser):
@@ -212,10 +220,46 @@ class BrokenParser(SQLParser):
         raise RuntimeError("parser crashed")
 
 
-async def test_a_failing_parser_leaves_the_message_as_one_text_unit():
+async def test_a_failing_parser_propagates_the_failure():
     broken = Decomposer(BrokenParser(), NO_CODE.build_engine(), DEFAULT_IDENTIFIER_PATTERNS)
-    decomposed = await broken.decompose([result("INFO a\nINFO b\n")])
-    assert [(unit.kind, unit.text) for unit in decomposed] == [(Kind.TEXT, "INFO a\nINFO b\n")]
+    with pytest.raises(RuntimeError, match="parser crashed"):
+        await broken.decompose([result("INFO a\nINFO b\n")])
+
+
+class ScriptedParser(SQLParser):
+    def __init__(self, parsed: ParseResult) -> None:
+        self.parsed = parsed
+
+    async def parse(self, source: object, context: ParseContext | None = None) -> ParseResult:
+        return self.parsed
+
+
+def scripted(parsed: ParseResult, **options: int) -> Decomposer:
+    return Decomposer(
+        ScriptedParser(parsed), NO_CODE.build_engine(), DEFAULT_IDENTIFIER_PATTERNS, **options
+    )
+
+
+async def test_reported_parse_issues_fail_instead_of_dropping_content():
+    issue = ParseIssue("ValueError", "bad input")
+    with pytest.raises(ReductionError, match="1 issue"):
+        await scripted(ParseResult(errors=(issue,))).decompose([result("SELECT 1\n")])
+
+
+async def test_messages_without_events_and_unparsed_events_are_text():
+    unparsed = ParsedEvent("unparsed", evidence=Evidence(line_number=1))
+    for parsed in (ParseResult(), ParseResult(events=(unparsed,))):
+        (unit,) = await scripted(parsed).decompose([result("SELECT 1\n")])
+        assert unit.kind == Kind.TEXT
+        assert unit.text == "SELECT 1\n"
+
+
+async def test_parsers_that_are_not_parallel_safe_run_sequentially(caplog):
+    decomposed = await scripted(ParseResult(), max_concurrency=4).decompose(
+        [result("a\n", "t1"), result("b\n", "t2")]
+    )
+    assert [unit.text for unit in decomposed] == ["a\n", "b\n"]
+    assert "parsing sequentially" in caplog.text
 
 
 def test_events_without_a_line_number_are_ignored():

@@ -99,9 +99,8 @@ def test_python_snippet_runs_and_prints_the_documented_output(
     stdout = io.StringIO()
     with contextlib.redirect_stdout(stdout):
         exec(code, {"__name__": "__main__"})
-    assert stdout.getvalue() == (snippet.expected_output or ""), (
-        "printed output must match the documented output"
-    )
+    expected = snippet.expected_output or ""
+    assert stdout.getvalue() == expected, "printed output must match the documented output"
 
 
 def test_documentation_has_runnable_snippets():

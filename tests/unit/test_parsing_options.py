@@ -96,10 +96,12 @@ async def test_conflicting_route_names_are_configuration_errors():
         ({"patterns": "x"}, "patterns"),
         ({"patterns": [re.compile("x")]}, "patterns"),
         ({"routes": "x"}, "routes"),
+        ({"routes": None}, "routes"),
         ({"routes": [(RegexPattern("a", "a"),)]}, "routes"),
         ({"routes": [(RegexPattern("a", "a"), "")]}, "routes"),
         ({"fence_routes": ["x"]}, "fence_routes"),
         ({"fence_routes": {"sql": 1}}, "fence_routes"),
+        ({"fence_routes": {1: "json"}}, "fence_routes"),
         ({"code_detector": object()}, "code_detector"),
         ({"json_codec": object()}, "json_codec"),
         ({"registry": object()}, "registry"),
@@ -113,3 +115,24 @@ async def test_conflicting_route_names_are_configuration_errors():
 def test_invalid_options(options, message):
     with pytest.raises(ConfigurationError, match=message):
         ParsingOptions(**options)
+
+
+def test_parser_configuration_copies_mutable_collections():
+    pattern = RegexPattern("custom", "custom")
+    patterns = [pattern]
+    routes = [(pattern, "json")]
+    fences = {"sql": "json"}
+    options = ParsingOptions(
+        patterns=patterns,
+        routes=routes,
+        fence_routes=fences,
+        registry=InMemoryParserRegistry(),
+    )
+    patterns.clear()
+    routes.clear()
+    fences.clear()
+    assert options.patterns == (pattern,)
+    assert options.routes == ((pattern, "json"),)
+    assert dict(options.fence_routes) == {"sql": "json"}
+    with pytest.raises(TypeError):
+        options.fence_routes["other"] = "json"  # type: ignore[index]

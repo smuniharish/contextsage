@@ -34,11 +34,11 @@ Validate claims against the implementation and documentation:
 | Claim area | Source of truth |
 | --- | --- |
 | Public names and version | [`src/contextsage/__init__.py`](../../src/contextsage/__init__.py) and [`pyproject.toml`](../../pyproject.toml) |
-| Engine arguments and behavior | [`src/contextsage/engine.py`](../../src/contextsage/engine.py) |
+| Engine arguments and behavior | [`src/contextsage/engine.py`](../../src/contextsage/engine.py) and [`src/contextsage/config.py`](../../src/contextsage/config.py) |
 | Budgets and reduction strategies | [`src/contextsage/reduction.py`](../../src/contextsage/reduction.py) and [`examples/reduction_strategies.py`](../../examples/reduction_strategies.py) |
 | Extension ABCs and parse options | [`src/contextsage/contracts.py`](../../src/contextsage/contracts.py) and [`src/contextsage/parsing.py`](../../src/contextsage/parsing.py) |
 | Framework adapter | [`src/contextsage/integrations/langchain/__init__.py`](../../src/contextsage/integrations/langchain/__init__.py) and [`examples/custom_framework.py`](../../examples/custom_framework.py) |
-| agxai components | [`src/contextsage/provenance.py`](../../src/contextsage/provenance.py) and [`examples/downstream_customization.py`](../../examples/downstream_customization.py) |
+| agxai components | [`src/contextsage/config.py`](../../src/contextsage/config.py) (`ContextSageConfig.runtime`) and [`examples/downstream_customization.py`](../../examples/downstream_customization.py) |
 | Runnable behavior | [`examples/`](../../examples/) and [`tests/`](../../tests/) |
 
 If a behavior is not implemented or tested, leave it out of the skills.

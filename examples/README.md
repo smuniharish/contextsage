@@ -93,15 +93,18 @@ http://localhost:16686.
 
 [`observability_prometheus.py`](observability_prometheus.py) serves metrics on
 http://localhost:9109/metrics for the duration set by
-`OBSERVABILITY_DEMO_SECONDS` (default 60). Run it and Prometheus on the same
-Podman network so the scrape target resolves:
+`OBSERVABILITY_DEMO_SECONDS` (default 60). Build the wheel, then run the
+example and Prometheus on the same Podman network so the scrape target
+resolves:
 
 ```powershell
+uv build
 podman network create contextsage-metrics
 podman run --rm -d --name contextsage-prometheus-exporter --network contextsage-metrics `
-  -e OBSERVABILITY_DEMO_SECONDS=180 -v "${PWD}:/workspace" `
-  docker.io/library/python:3.13-slim sh -c `
-  'pip install -q -e "/workspace[langchain]" prometheus-client && PYTHONPATH=/workspace/examples python /workspace/examples/observability_prometheus.py'
+  -e OBSERVABILITY_DEMO_SECONDS=180 `
+  -v "${PWD}\examples:/examples:ro" -v "${PWD}\dist:/dist:ro" `
+  docker.io/library/python:3.15-slim sh -c `
+  'pip install -q --root-user-action=ignore --find-links /dist contextsage prometheus-client && PYTHONPATH=/examples python /examples/observability_prometheus.py'
 podman run --rm -d --name contextsage-prometheus --network contextsage-metrics `
   -p 9090:9090 `
   -v "${PWD}\examples\observability_prometheus.yml:/etc/prometheus/prometheus.yml:ro" `
@@ -132,8 +135,9 @@ Copy the repository's `.env.example` to `.env`, or set:
 | `CONTEXTSAGE_LLM_MODEL` | Model name; defaults to `gpt-5-mini`. |
 | `CONTEXTSAGE_LLM_INPUT_BUDGET` | Actual selected-model input limit; required. The scripts reserve a 10% buffer. |
 
-These live examples use the same model for agent and summary calls and opt into
-`same_model_budget=True`. Their default token counter is approximate; use a
+These live examples use the same model for agent and summary calls, so they
+pass the same `ModelBudget` as both `BudgetConfig.target` and
+`BudgetConfig.summary`. Their default token counter is approximate; use a
 model-specific counter and account for provider framing and tool schemas in
 production. The offline scripts use illustrative budgets for scripted models.
 

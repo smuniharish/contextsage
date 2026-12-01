@@ -1,3 +1,3 @@
 SequentialReduction: calls=3, tokens=1490->579, exact text retained=yes
 HierarchicalReduction: calls=4, tokens=1490->738, exact text retained=yes
-GroupedReduction: calls=14, tokens=1490->608, exact text retained=yes
+GroupedReduction: calls=5, tokens=1490->608, exact text retained=yes

@@ -9,14 +9,20 @@ from hypothesis import strategies as st
 from parsefabric.execution import AsyncExecutionBackend
 
 from contextsage import (
+    AnalysisConfig,
     BalancedPolicy,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     Fact,
     MaximumCompressionPolicy,
     MaximumPreservationPolicy,
     ModelBudget,
     ParsingOptions,
+    ReductionConfig,
     ReductionError,
+    SummarizationRequest,
+    TokenizerTokenCounter,
 )
 from contextsage._pipeline.models import Kind, Preservation, Unit
 from contextsage._pipeline.pipeline import _retain_facts
@@ -33,7 +39,7 @@ if TYPE_CHECKING:
     from contextsage import Message, PreservationPolicy
     from contextsage._pipeline.models import Analysis
     from contextsage._pipeline.pipeline import Pipeline
-    from contextsage.engine import ContextSize
+    from contextsage.config import ContextSize
 
 POLICIES = (MaximumPreservationPolicy(), BalancedPolicy(), MaximumCompressionPolicy())
 PIPELINES: dict[PreservationPolicy, Pipeline] = {
@@ -52,15 +58,22 @@ def rewrite(
     async def run() -> tuple[Message, ...] | None:
         parsing = ParsingOptions(code_detector=None, backend=AsyncExecutionBackend())
         async with ContextSummarizer(
-            model,
-            target_budget=ModelBudget(128_000),
-            same_model_budget=True,
-            trigger=("tokens", threshold),
-            keep=keep,
-            parsing=parsing,
+            ContextSageConfig(
+                model=model,
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(128_000),
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("tokens", threshold), keep=keep),
+                analysis=AnalysisConfig(parsing=parsing),
+            )
         ) as summarizer:
-            result = await summarizer.summarize(messages, thread_id="property")
-        return None if result is None else result.messages
+            result = await summarizer.summarize(
+                SummarizationRequest(messages=messages, thread_id="property")
+            )
+        return None if result.event is None else result.messages
 
     return asyncio.run(run())
 
@@ -83,14 +96,27 @@ def test_importance_is_bounded_and_facts_contain_what_they_require(messages):
 
 
 @given(conversations(), st.sampled_from(POLICIES))
-def test_every_fact_is_present_before_and_after_compaction(messages, policy):
+def test_compaction_preserves_every_originally_stated_fact_and_its_parts(messages, policy):
     prepared = asyncio.run(PIPELINES[policy].prepare(messages))
     facts = prepared.analysis.facts
-    assert validate(messages, facts).missing == ()
-    assert validate(prepared.messages, facts).missing == ()
+    missing_before = set(validate(messages, facts).missing)
+    assert set(validate(prepared.messages, facts).missing) <= missing_before
+    parts = tuple(
+        Fact(fact.statement, (part,)) for fact in missing_before for part in fact.required
+    )
+    assert set(validate(prepared.messages, parts).missing) <= set(validate(messages, parts).missing)
 
 
-@given(st.lists(st.tuples(st.text(max_size=24), st.text(max_size=24)), min_size=1, max_size=8))
+@given(
+    st.lists(
+        st.tuples(
+            st.text(min_size=1, max_size=24).filter(str.strip),
+            st.text(max_size=24),
+        ),
+        min_size=1,
+        max_size=8,
+    )
+)
 def test_fact_guard_never_loses_facts_present_in_the_original(rewrites):
     messages = [user(original) for original, _ in rewrites]
     units = tuple(

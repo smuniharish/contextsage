@@ -1,8 +1,9 @@
 # ContextSage
 
-**Information-aware context summarization for AI agents.** ContextSage
-compresses long conversation histories while preserving facts, tool-call
-relationships and traceable provenance.
+**Information-aware context summarization for AI agents.** ContextSage is
+summarization middleware: it decides when a history must shrink, what must
+survive verbatim, and whether a summary is safe to apply. Summarization must
+be information-preserving, not merely token-reducing.
 
 The asynchronous core works with a framework-neutral message model. Adapt
 messages from any agent framework with `FrameworkAdapter`, or use the optional
@@ -21,26 +22,41 @@ LangChain integration. The core itself does not install an agent framework.
 ## Quick look
 
 ```python
-from contextsage import ContextSummarizer, ModelBudget
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    ModelBudget,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+)
 
 
 async def summarize_history(summary_model, messages):
-    async with ContextSummarizer(
-        summary_model,
-        target_budget=ModelBudget(128_000),
-        summary_budget=ModelBudget(64_000),
-        trigger=("tokens", 100_000),
-        keep=("messages", 20),
-    ) as summarizer:
-        result = await summarizer.summarize(messages, thread_id="conversation-42")
-        if result is not None:
-            messages = list(result.messages)
+    counter = TokenizerTokenCounter()
+    config = ContextSageConfig(
+        model=summary_model,
+        budget=BudgetConfig(
+            target=ModelBudget(128_000),
+            summary=ModelBudget(64_000),
+            target_counter=counter,
+            summary_counter=counter,
+        ),
+        reduction=ReductionConfig(trigger=("tokens", 100_000), keep=("messages", 20)),
+    )
+    async with ContextSummarizer(config) as summarizer:
+        result = await summarizer.summarize(
+            SummarizationRequest(messages=messages, thread_id="conversation-42")
+        )
+    return list(result.messages)
 ```
 
 `summary_model` implements `parsefabric.LanguageModel`; `messages` is a
 sequence of `contextsage.Message`. The example limits are illustrative;
-configure actual model budgets, overhead and token counters. The engine
-returns `None` when no trigger fires and the history fits. See the
+configure actual model budgets, overhead and token counters. When no trigger
+fires and the history fits, `result.changed` is `False` and `result.messages`
+is the unchanged history. See the
 [quickstart](getting-started/quickstart.md) for a complete runnable example.
 
 ## Choose an integration

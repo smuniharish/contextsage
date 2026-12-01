@@ -26,13 +26,18 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from contextsage import (
+    BudgetConfig,
     CompositeEventSink,
+    ContextSageConfig,
     ContextSummarizer,
     EventSink,
     LoggingEventSink,
     Message,
     OpenTelemetryEventSink,
+    ReductionConfig,
     SummarizationEvent,
+    SummarizationRequest,
+    TokenizerTokenCounter,
     ToolCall,
 )
 
@@ -92,14 +97,19 @@ async def main() -> None:
     )
 
     async with ContextSummarizer(
-        ScriptedModel("Discussed the invoice."),
-        target_budget=DEMO_BUDGET,
-        summary_budget=DEMO_BUDGET,
-        trigger=("messages", 6),
-        keep=("messages", 2),
-        sink=sink,
+        ContextSageConfig(
+            model=ScriptedModel("Discussed the invoice."),
+            budget=BudgetConfig(
+                target=DEMO_BUDGET,
+                summary=DEMO_BUDGET,
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 6), keep=("messages", 2)),
+            sink=sink,
+        )
     ) as summarizer:
-        await summarizer.summarize(HISTORY)
+        await summarizer.summarize(SummarizationRequest(messages=HISTORY))
 
     print()
     print("OpenTelemetry metrics:")

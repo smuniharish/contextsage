@@ -30,23 +30,29 @@ Expected output:
 ## Connect your framework
 
 Before each model call, convert the framework history to
-`contextsage.Message`, then apply a result only when the engine returns one:
+`contextsage.Message`, then use the history the engine returns:
 
 ```python
+from contextsage import SummarizationRequest
+
+
 async def update_history(summarizer, messages, thread_id):
-    result = await summarizer.summarize(messages, thread_id=thread_id)
-    if result is not None:
-        messages = list(result.messages)
-    return messages
+    result = await summarizer.summarize(
+        SummarizationRequest(messages=messages, thread_id=thread_id)
+    )
+    return list(result.messages)
 ```
 
-Configure separate `target_budget` and `summary_budget` values for the actual
-models. The offline example uses illustrative budgets. The trigger defaults
-to the configured target budget. Set
-`trigger=("tokens", n)` or `trigger=("messages", n)` to choose another
-threshold; overflow is still handled even if that trigger has not fired.
-`keep=("messages", n)` retains the most recent messages outside the summary
-window. See [configuration](../guide/configuration.md),
+`result.changed` tells you whether a rewrite happened; when it is `False`,
+`result.messages` is the unchanged history and `result.event` is `None`.
+
+Configure `BudgetConfig(target=..., summary=...)` for the actual models. The
+offline example uses illustrative budgets. The trigger defaults to the
+configured target budget. Set `ReductionConfig(trigger=("tokens", n))` or
+`trigger=("messages", n)` to choose another threshold; overflow is still
+handled even if that trigger has not fired. `keep=("messages", n)` retains
+the most recent messages outside the summary window. See
+[configuration](../guide/configuration.md),
 [oversized-context reduction](../guide/oversized-context.md) and the
 [custom framework adapter](../guide/integrations.md#custom-frameworks).
 

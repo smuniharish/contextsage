@@ -8,7 +8,10 @@ from typing import TYPE_CHECKING, Any, override
 import pytest
 
 from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
     ConfigurationError,
+    ContextSageConfig,
     ContextSummarizer,
     Fact,
     GroupAssignment,
@@ -20,11 +23,13 @@ from contextsage import (
     ParsingOptions,
     ProtectedSpan,
     ReductionChunk,
+    ReductionConfig,
     ReductionError,
     ReductionPlan,
     ReductionStrategy,
     SequentialReduction,
     SourceRange,
+    SummarizationRequest,
     SummaryLineage,
     TokenizerTokenCounter,
     ToolCall,
@@ -271,23 +276,30 @@ async def test_exact_requirements_in_an_untouched_suffix_survive_later_reduction
     exact = "private wording with exact case"
     original[-1] = Message("user", f"{exact} " + "x" * 70, id="suffix")
     async with ContextSummarizer(
-        FakeModel("S"),
-        target_budget=ModelBudget(500),
-        summary_budget=ModelBudget(500),
-        token_counter=Characters(),
-        summary_prompt="Summarize: {messages}",
-        validation_enabled=False,
-        parsing=ParsingOptions(code_detector=None),
+        ContextSageConfig(
+            model=FakeModel("S"),
+            budget=BudgetConfig(
+                target=ModelBudget(500),
+                summary=ModelBudget(500),
+                target_counter=Characters(),
+                summary_counter=Characters(),
+            ),
+            reduction=ReductionConfig(summary_prompt="Summarize: {messages}"),
+            analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+        )
     ) as engine:
-        first = await engine.summarize(original, protected_texts=(exact,))
-        assert first is not None
+        first = await engine.summarize(
+            SummarizationRequest(messages=original, protected_texts=(exact,))
+        )
+        assert first.event is not None
         assert first.messages[-1] is original[-1]
         assert any(
             message.lineage is not None and exact in message.lineage.protected_texts
             for message in first.messages
         )
-        second = await engine.summarize([*first.messages, *history()])
-    assert second is not None
+        more = [replace(message, id=f"next-{message.id}") for message in history()]
+        second = await engine.summarize(SummarizationRequest(messages=[*first.messages, *more]))
+    assert second.event is not None
     assert any(exact in message.content for message in second.messages)
 
 
@@ -297,17 +309,22 @@ async def test_protection_lineage_is_included_in_the_final_budget():
     original[-1] = Message("user", f"{exact} " + "x" * 70)
     counter = LineageAwareCharacters()
     async with ContextSummarizer(
-        FakeModel("S"),
-        target_budget=ModelBudget(450),
-        summary_budget=ModelBudget(500),
-        token_counter=counter,
-        summary_token_counter=Characters(),
-        summary_prompt="Summarize: {messages}",
-        validation_enabled=False,
-        parsing=ParsingOptions(code_detector=None),
+        ContextSageConfig(
+            model=FakeModel("S"),
+            budget=BudgetConfig(
+                target=ModelBudget(450),
+                summary=ModelBudget(500),
+                target_counter=counter,
+                summary_counter=Characters(),
+            ),
+            reduction=ReductionConfig(summary_prompt="Summarize: {messages}"),
+            analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+        )
     ) as engine:
-        result = await engine.summarize(original, protected_texts=(exact,))
-    assert result is not None
+        result = await engine.summarize(
+            SummarizationRequest(messages=original, protected_texts=(exact,))
+        )
+    assert result.event is not None
     assert await counter.count(result.messages) <= 450
     assert result.event.output_tokens <= 450
 
@@ -438,9 +455,13 @@ async def test_work_and_request_limits_are_checked_before_model_invocation():
         await runner(history(), summary=50).run(force=False)
     with pytest.raises(ConfigurationError, match="fragment"):
         await runner(history(), summary=110).run(force=False)
-    work.summary_budget = None
-    with pytest.raises(ConfigurationError, match="summary_budget"):
-        await work.run(force=False)
+    with pytest.raises(ConfigurationError, match="summary"):
+        BudgetConfig(
+            target=ModelBudget(100),
+            summary=None,  # type: ignore[arg-type]
+            target_counter=Characters(),
+            summary_counter=Characters(),
+        )
 
 
 @pytest.mark.parametrize("reply", ["", "   ", None])
@@ -506,9 +527,6 @@ async def test_forced_reduction_finishes_without_crossing_locked_content():
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"maximum_context_tokens": 128000},
-        {"same_model_budget": "yes"},
-        {"same_model_budget": True, "summary_budget": ModelBudget(1000)},
         {"adaptive_keep": "yes"},
         {"max_model_calls": None},
         {"protected_texts": "secret"},
@@ -517,28 +535,59 @@ async def test_forced_reduction_finishes_without_crossing_locked_content():
 )
 def test_engine_reduction_configuration_rejects_ambiguous_values(arguments):
     with pytest.raises(ConfigurationError):
-        ContextSummarizer(FakeModel(), target_budget=ModelBudget(1000), **arguments)
+        ReductionConfig(**arguments)
 
 
 def test_engine_requires_an_explicit_target_capacity():
-    with pytest.raises(ConfigurationError, match="required"):
-        ContextSummarizer(FakeModel())
+    with pytest.raises(TypeError, match="budget"):
+        ContextSageConfig(model=FakeModel())  # type: ignore[call-arg]
 
 
 async def test_a_valid_distinct_counter_and_same_model_budget_are_supported():
     async with ContextSummarizer(
-        FakeModel(),
-        maximum_context_tokens=10000,
-        same_model_budget=True,
-        summary_token_counter=Characters(),
+        ContextSageConfig(
+            model=FakeModel(),
+            budget=BudgetConfig(
+                target=ModelBudget(
+                    10000,
+                    kind="context",
+                    reserved_output_tokens=4000,
+                    overhead_tokens=2000,
+                    safety_margin=0.10,
+                ),
+                summary=ModelBudget(
+                    10000,
+                    kind="context",
+                    reserved_output_tokens=4000,
+                    overhead_tokens=2000,
+                    safety_margin=0.10,
+                ),
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=Characters(),
+            ),
+        )
     ) as engine:
-        assert await engine.summarize([]) is None
+        assert (await engine.summarize(SummarizationRequest(messages=[]))).event is None
 
 
 async def test_protected_input_must_exist_even_before_a_trigger_fires():
-    async with ContextSummarizer(FakeModel(), target_budget=ModelBudget(1000)) as engine:
+    async with ContextSummarizer(
+        ContextSageConfig(
+            model=FakeModel(),
+            budget=BudgetConfig(
+                target=ModelBudget(1000),
+                summary=ModelBudget(1000),
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+        )
+    ) as engine:
         with pytest.raises(ConfigurationError, match="occur"):
-            await engine.summarize([Message("user", "source")], protected_texts=("missing",))
+            await engine.summarize(
+                SummarizationRequest(
+                    messages=[Message("user", "source")], protected_texts=("missing",)
+                )
+            )
 
 
 async def test_custom_stop_plan_still_honors_the_budget_and_adaptive_keep():
@@ -653,22 +702,48 @@ async def test_grouped_plan_respects_locked_anchors():
     assert plan.groups == ((1,),)
 
 
+async def test_lone_summaries_are_rewritten_only_when_no_other_work_remains():
+    summary_a = ReductionChunk(30, (), group_id="A", run=1, is_summary=True)
+    summary_b = replace(summary_a, group_id="B", run=2)
+    original_a = replace(summary_a, run=3, is_summary=False)
+    grouped = GroupedReduction()
+    assert (await grouped.plan([summary_a, summary_b, original_a])).groups == ((2,),)
+    assert (await grouped.plan([summary_a, summary_b])).groups == ((0,), (1,))
+    summary = ReductionChunk(30, (), is_summary=True)
+    hierarchical = HierarchicalReduction()
+    assert (await hierarchical.plan([summary, summary, summary])).groups == ((0, 1),)
+
+
+async def test_requested_summary_size_follows_the_remaining_deficit():
+    model = FakeModel("S")
+    await runner(history(4), target=200, strategy=HierarchicalReduction(), model=model).run(
+        force=False
+    )
+    assert "within 50 tokens" in model.requests[0][0].content
+
+
 async def test_actual_overflow_overrides_an_inactive_trigger_and_exact_checks_stay_enabled():
     original = history(6)
     original[0] = Message("user", "PIN=007 " + "x" * 92, protected_spans=(ProtectedSpan(0, 7),))
     async with ContextSummarizer(
-        FakeModel("S"),
-        target_budget=ModelBudget(350),
-        summary_budget=ModelBudget(500),
-        token_counter=Characters(),
-        summary_prompt="Summarize: {messages}",
-        trigger=("tokens", 100000),
-        validation_enabled=False,
-        parsing=ParsingOptions(code_detector=None),
-        adaptive_keep=True,
+        ContextSageConfig(
+            model=FakeModel("S"),
+            budget=BudgetConfig(
+                target=ModelBudget(350),
+                summary=ModelBudget(500),
+                target_counter=Characters(),
+                summary_counter=Characters(),
+            ),
+            reduction=ReductionConfig(
+                summary_prompt="Summarize: {messages}",
+                trigger=("tokens", 100000),
+                adaptive_keep=True,
+            ),
+            analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+        )
     ) as engine:
-        result = await engine.summarize(original)
-    assert result is not None
+        result = await engine.summarize(SummarizationRequest(messages=original))
+    assert result.event is not None
     assert result.event.output_tokens <= 350
-    assert result.event.validation_status == "disabled"
+    assert result.event.validation_status in {"passed", "failed_recovered"}
     assert any("PIN=007" in message.content for message in result.messages)

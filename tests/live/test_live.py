@@ -18,6 +18,9 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langchain_core.tools import tool
 
 from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
     ContextSummarizer,
     EventSink,
     GroupedReduction,
@@ -25,14 +28,19 @@ from contextsage import (
     Message,
     ModelBudget,
     ProtectedSpan,
+    ReductionConfig,
     SequentialReduction,
     SummarizationEvent,
+    SummarizationRequest,
     TokenCounter,
+    TokenizerTokenCounter,
 )
 from contextsage.integrations.langchain import (
     IntelligentSummarizationMiddleware,
     LangChainAdapter,
+    LangChainMiddlewareConfig,
     LangChainSummaryModel,
+    LangChainTokenCounter,
 )
 from tests.support.builders import NO_CODE, heartbeat_log
 
@@ -90,16 +98,23 @@ async def test_a_real_summary_keeps_every_fact(model):
     sink = Events()
     adapter = LangChainAdapter()
     async with ContextSummarizer(
-        LangChainSummaryModel(model),
-        target_budget=live_budget(),
-        same_model_budget=True,
-        trigger=("messages", 6),
-        keep=("messages", 1),
-        parsing=NO_CODE,
-        sink=sink,
+        ContextSageConfig(
+            model=LangChainSummaryModel(model),
+            budget=BudgetConfig(
+                target=live_budget(),
+                summary=live_budget(),
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("messages", 6), keep=("messages", 1)),
+            analysis=AnalysisConfig(parsing=NO_CODE),
+            sink=sink,
+        )
     ) as summarizer:
-        result = await summarizer.summarize(adapter.to_messages(history()), thread_id="live")
-    assert result is not None
+        result = await summarizer.summarize(
+            SummarizationRequest(messages=adapter.to_messages(history()), thread_id="live")
+        )
+    assert result.event is not None
     text = "\n".join(message.content for message in result.messages)
     for fact in ("ORD-4410", "TX-7781", "456"):
         assert fact in text
@@ -121,13 +136,20 @@ async def test_a_real_agent_answers_from_the_compacted_context(model):
 
     sink = Events()
     middleware = IntelligentSummarizationMiddleware(
-        model,
-        target_budget=live_budget(),
-        same_model_budget=True,
-        trigger=("tokens", 1_500),
-        keep=("messages", 6),
-        parsing=NO_CODE,
-        sink=sink,
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model),
+                budget=BudgetConfig(
+                    target=live_budget(),
+                    summary=live_budget(),
+                    target_counter=LangChainTokenCounter(),
+                    summary_counter=LangChainTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("tokens", 1_500), keep=("messages", 6)),
+                analysis=AnalysisConfig(parsing=NO_CODE),
+                sink=sink,
+            )
+        )
     )
     agent = create_agent(
         model=model,
@@ -166,22 +188,30 @@ async def test_real_model_reduces_overflow_with_each_strategy(model, strategy: R
     ]
     target, summary = ModelBudget(750), ModelBudget(900)
     async with ContextSummarizer(
-        LangChainSummaryModel(model),
-        target_budget=target,
-        summary_budget=summary,
-        token_counter=Characters(),
-        strategy=strategy,
-        summary_prompt=(
-            "Summarize in one sentence of at most 18 words. "
-            "Keep PIN=007 exactly when present.\n{messages}"
-        ),
-        parsing=NO_CODE,
-        validation_enabled=False,
-        max_model_calls=24,
-        max_concurrency=2,
+        ContextSageConfig(
+            model=LangChainSummaryModel(model),
+            budget=BudgetConfig(
+                target=target,
+                summary=summary,
+                target_counter=Characters(),
+                summary_counter=Characters(),
+            ),
+            reduction=ReductionConfig(
+                strategy=strategy,
+                summary_prompt=(
+                    "Summarize in one sentence of at most 18 words. "
+                    "Keep PIN=007 exactly when present.\n{messages}"
+                ),
+                max_model_calls=24,
+                max_concurrency=2,
+            ),
+            analysis=AnalysisConfig(parsing=NO_CODE),
+        )
     ) as engine:
-        result = await engine.summarize(messages, thread_id="live-native-overflow")
-    assert result is not None
+        result = await engine.summarize(
+            SummarizationRequest(messages=messages, thread_id="live-native-overflow")
+        )
+    assert result.event is not None
     assert result.event.strategy == strategy.name
     assert result.event.model_calls > 0
     assert result.event.output_tokens <= target.available_tokens

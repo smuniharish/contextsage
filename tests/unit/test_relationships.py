@@ -21,7 +21,7 @@ async def test_conflicting_values_from_different_messages():
     )
     assert contradiction.key == "status"
     assert (contradiction.value_a, contradiction.value_b) == ("SUCCESS", "failed")
-    assert (contradiction.unit_a, contradiction.unit_b) == ("t0:0", "t1:0")
+    assert (contradiction.unit_a, contradiction.unit_b) == ("message-0:0", "message-1:0")
 
 
 async def test_values_compare_case_insensitively():

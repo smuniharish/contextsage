@@ -5,8 +5,8 @@ Run: python examples/large_tool_output.py
 A single MCP-style tool result mixes prose, a JSON payload with repeated
 records, a long routine log, a warning and an error. The history is too short
 to summarize, so ContextSage only compacts: repeated log lines collapse into
-one marker with the omitted line range, identical JSON records collapse into a
-counted entry, and every distinct line, warning, error and identifier stays.
+one marker with the omitted line range, while the JSON containing identifiers,
+every distinct line, warning and error remain.
 """
 
 from __future__ import annotations
@@ -16,7 +16,16 @@ import json
 
 from _shared import DEMO_BUDGET, ScriptedModel
 
-from contextsage import ContextSummarizer, Message, ToolCall
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    Message,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+    ToolCall,
+)
 
 HEARTBEATS = "".join(
     f"2026-10-04T08:{index // 60:02d}:{index % 60:02d}Z "
@@ -46,14 +55,19 @@ HISTORY = [
 
 async def main() -> None:
     async with ContextSummarizer(
-        ScriptedModel("unused"),
-        target_budget=DEMO_BUDGET,
-        summary_budget=DEMO_BUDGET,
-        trigger=("tokens", 1_000),
-        keep=("messages", 20),
+        ContextSageConfig(
+            model=ScriptedModel("unused"),
+            budget=BudgetConfig(
+                target=DEMO_BUDGET,
+                summary=DEMO_BUDGET,
+                target_counter=TokenizerTokenCounter(),
+                summary_counter=TokenizerTokenCounter(),
+            ),
+            reduction=ReductionConfig(trigger=("tokens", 1_000), keep=("messages", 20)),
+        )
     ) as summarizer:
-        result = await summarizer.summarize(HISTORY)
-    if result is None:
+        result = await summarizer.summarize(SummarizationRequest(messages=HISTORY))
+    if result.event is None:
         raise SystemExit("The tool result was not compacted.")
     compacted = result.messages[-1].content
     before, after = len(TOOL_OUTPUT.splitlines()), len(compacted.splitlines())

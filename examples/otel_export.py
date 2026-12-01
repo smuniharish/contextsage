@@ -25,7 +25,17 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
-from contextsage import ContextSummarizer, Message, OpenTelemetryEventSink, ToolCall
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    Message,
+    OpenTelemetryEventSink,
+    ReductionConfig,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+    ToolCall,
+)
 
 
 async def main() -> None:
@@ -61,18 +71,25 @@ async def main() -> None:
 
     try:
         async with ContextSummarizer(
-            ScriptedModel(
-                "The payments outage INC-9931 is caused by a saturated connection pool; "
-                "transaction TX-991 failed."
-            ),
-            target_budget=DEMO_BUDGET,
-            summary_budget=DEMO_BUDGET,
-            trigger=("tokens", 500),
-            keep=("messages", 2),
-            sink=OpenTelemetryEventSink(),
+            ContextSageConfig(
+                model=ScriptedModel(
+                    "The payments outage INC-9931 is caused by a saturated connection pool; "
+                    "transaction TX-991 failed."
+                ),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("tokens", 500), keep=("messages", 2)),
+                sink=OpenTelemetryEventSink(),
+            )
         ) as summarizer:
-            result = await summarizer.summarize(history, thread_id="incident-9931")
-        if result is None:
+            result = await summarizer.summarize(
+                SummarizationRequest(messages=history, thread_id="incident-9931")
+            )
+        if result.event is None:
             raise SystemExit("The history did not trigger summarization.")
     finally:
         tracer_provider.force_flush()

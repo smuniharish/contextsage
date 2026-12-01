@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from contextsage import Fact, Message, SummaryLineage
+from contextsage import Fact, Message, ProtectedSpan, ReductionError, SummaryLineage
 from contextsage._pipeline.lineage import (
     carried_facts,
     new_summary_id,
@@ -51,6 +53,27 @@ def test_restate_appends_to_the_summary_message():
     assert restated[1] is messages[1]
 
 
+def test_restating_again_extends_the_existing_facts_section():
+    messages = [summary("Here is a summary.", facts=FACTS), user("next", id="h")]
+    once = restate(messages, FACTS[:1])
+    once[0] = once[0].with_content(f"{once[0].content}\nExact required text:\n- keep")
+    twice = restate(once, FACTS[1:])
+    assert twice[0].content == (
+        f"Here is a summary.\n\n{FACTS_HEADING}\n- TX-991\n- User correction: use 456"
+        "\nExact required text:\n- keep"
+    )
+
+
+def test_restating_never_moves_a_protected_span_after_the_facts_section():
+    content = f"Summary.\n\n{FACTS_HEADING}\n- TX-991\nkeep"
+    span_start = content.index("keep")
+    protected = replace(
+        summary(content), protected_spans=(ProtectedSpan(span_start, span_start + 4),)
+    )
+    restated = restate([protected], FACTS[1:])
+    assert restated[0].content == f"{content}\n\n{FACTS_HEADING}\n- User correction: use 456"
+
+
 def test_restate_inserts_a_summary_after_system_messages():
     messages = [system("rules", id="s"), user("next", id="h")]
     restated = restate(messages, FACTS[:1])
@@ -89,39 +112,46 @@ def test_summary_identity_and_lineage():
 
 def test_lineage_round_trips_through_a_dictionary():
     lineage = SummaryLineage("s1", 2, ("s0",), FACTS)
-    assert SummaryLineage.from_dict(lineage.to_dict(), summary_id="other") == lineage
+    assert SummaryLineage.from_dict(lineage.to_dict(), summary_id="s1") == lineage
 
 
-def test_malformed_lineage_records_fall_back_to_a_first_summary():
-    valid = {"statement": 'User instruction: "Never refund"', "required": ["Never"]}
-    records = [
-        valid,
-        "not a mapping",
-        {"statement": 7, "required": ["x"]},
-        {"statement": "x", "required": "x"},
-        {"statement": "x", "required": []},
-        {"statement": "x", "required": ["x", " "]},
-    ]
-    lineage = SummaryLineage.from_dict(
-        {"summary_id": "", "generation": True, "source_summary_ids": ["a", 1], "facts": records},
-        summary_id="s9",
-    )
-    assert lineage == SummaryLineage(
-        "s9", 1, ("a",), (Fact('User instruction: "Never refund"', ("Never",)),)
-    )
-    assert SummaryLineage.from_dict(1, summary_id="s9") == SummaryLineage("s9")
-    assert SummaryLineage.from_dict(
-        {"generation": 0, "source_summary_ids": "s0", "facts": "x"}, summary_id="s9"
-    ) == SummaryLineage("s9")
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("summary_id", ""),
+        ("summary_id", "other"),
+        ("generation", True),
+        ("generation", 0),
+        ("source_summary_ids", ["a", 1]),
+        ("source_summary_ids", "a"),
+        ("facts", "invalid"),
+        ("facts", ["not a mapping"]),
+        ("facts", [{"statement": 7, "required": ["x"]}]),
+        ("facts", [{"statement": "x", "required": "x"}]),
+        ("facts", [{"statement": "x", "required": []}]),
+        ("facts", [{"statement": "x", "required": ["x", " "]}]),
+        ("protected_texts", [1]),
+    ],
+)
+def test_malformed_lineage_records_fail_without_dropping_data(field, value):
+    record = SummaryLineage("s9").to_dict()
+    record[field] = value
+    with pytest.raises(ValueError, match=field if field != "facts" else "fact"):
+        SummaryLineage.from_dict(record, summary_id="s9")
+    with pytest.raises(ValueError, match="mapping"):
+        SummaryLineage.from_dict(1, summary_id="s9")
 
 
-def test_carried_facts_skip_facts_their_statement_does_not_satisfy():
+def test_carried_facts_reject_facts_their_statement_does_not_satisfy():
     broken = summary("s", facts=(Fact("ORD-12", ("ORD-1",)), FACTS[0]))
-    assert carried_facts([broken]) == (FACTS[0],)
+    with pytest.raises(ReductionError, match="lineage"):
+        carried_facts([broken])
 
 
 def test_exact_protections_round_trip_and_are_not_silently_discarded():
     lineage = SummaryLineage("s1", protected_texts=("Exact CASE\nand whitespace",))
     assert SummaryLineage.from_dict(lineage.to_dict(), summary_id="s1") == lineage
+    record = lineage.to_dict()
+    record["protected_texts"] = [1]
     with pytest.raises(ValueError, match="protected_texts"):
-        SummaryLineage.from_dict({"protected_texts": [1]}, summary_id="s1")
+        SummaryLineage.from_dict(record, summary_id="s1")

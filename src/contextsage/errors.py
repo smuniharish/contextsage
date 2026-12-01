@@ -1,6 +1,6 @@
 """Errors raised by ContextSage.
 
-`ConfigurationError` reports invalid configuration or unavailable resources;
+`ConfigurationError` reports invalid configuration, input or unavailable resources;
 `ReductionError` reports reduction failures without silently discarding data.
 Provenance-store failures are reported through logging.
 """
@@ -15,10 +15,10 @@ class ContextSageError(Exception):
 
 
 class ConfigurationError(ContextSageError, ValueError):
-    """The middleware configuration is invalid or its resources are unavailable.
+    """Configuration, input or a required resource is invalid or unavailable.
 
-    Raised by `contextsage.ContextSummarizer` or an integration for invalid
-    arguments, and when parsing resources cannot be loaded during preparation.
+    Raised for invalid configuration, requests and message models, and when
+    parsing resources cannot be loaded during preparation.
     """
 
 

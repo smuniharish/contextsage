@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from contextsage._pipeline.importance import score
 from contextsage._pipeline.lineage import carried_facts
-from contextsage._pipeline.models import Analysis, Prepared
+from contextsage._pipeline.models import Analysis, Kind, Prepared
 from contextsage._pipeline.preservation import classify, extract_facts
 from contextsage._pipeline.reconstruction import rebuild
 from contextsage._pipeline.relationships import find_contradictions
 from contextsage._pipeline.transformation import compact, plan
 from contextsage._pipeline.validation import canonical, contains, validate
+from contextsage.messages import Fact
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -20,7 +23,7 @@ if TYPE_CHECKING:
     from contextsage._pipeline.decomposition import Decomposer
     from contextsage._pipeline.models import Unit
     from contextsage.contracts import PreservationPolicy
-    from contextsage.messages import Fact, Message
+    from contextsage.messages import Message
 
 logger = logging.getLogger("contextsage")
 
@@ -40,7 +43,16 @@ def _retain_facts(
         return compacted, len(replacements)
     originally_missing = set(validate(messages, facts).missing)
     present = tuple(fact for fact in facts if fact not in originally_missing)
-    missing = tuple(fact for fact in missing if fact not in originally_missing)
+    if originally_missing:
+        parts = tuple(
+            Fact(fact.statement, (part,))
+            for fact in facts
+            if fact in originally_missing
+            for part in fact.required
+        )
+        absent_parts = set(validate(messages, parts).missing)
+        present += tuple(part for part in parts if part not in absent_parts)
+        missing = validate(compacted, present).missing
     safe = dict(replacements)
     focus = missing
     while missing:
@@ -101,6 +113,14 @@ class Pipeline:
             The compacted history and its analysis.
         """
         units = await self._decomposer.decompose(messages)
+        return await asyncio.to_thread(self._prepare_units, messages, units)
+
+    def _prepare_units(self, messages: Sequence[Message], units: tuple[Unit, ...]) -> Prepared:
+        unparsed = {unit.message_index for unit in units if unit.kind == Kind.UNPARSED}
+        messages = tuple(
+            replace(message, rewritable=False) if index in unparsed else message
+            for index, message in enumerate(messages)
+        )
         importance = score(units)
         contradictions = find_contradictions(units)
         preservation = classify(units, importance, contradictions, self._policy)

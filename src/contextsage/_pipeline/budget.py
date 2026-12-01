@@ -173,7 +173,11 @@ class Trigger:
         self._budget = budget
         if spec is None:
             self._clauses: tuple[Clause, ...] | None = None
-        elif isinstance(spec, Sequence) and not isinstance(spec, (tuple, str)):
+        elif (
+            isinstance(spec, Sequence)
+            and not isinstance(spec, (str, bytes))
+            and not (isinstance(spec, tuple) and spec and isinstance(spec[0], str))
+        ):
             if not spec:
                 raise ConfigurationError("a trigger list must not be empty")
             self._clauses = tuple(_clause(item) for item in spec)

@@ -18,7 +18,18 @@ from typing import override
 from _shared import DEMO_BUDGET, ScriptedModel
 from prometheus_client import CollectorRegistry, Counter, Histogram, start_http_server
 
-from contextsage import ContextSummarizer, EventSink, Message, SummarizationEvent, ToolCall
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ContextSummarizer,
+    EventSink,
+    Message,
+    ReductionConfig,
+    SummarizationEvent,
+    SummarizationRequest,
+    TokenizerTokenCounter,
+    ToolCall,
+)
 
 TOKEN_BUCKETS = (250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 100_000)
 
@@ -97,15 +108,23 @@ async def main() -> None:
     print("Serving metrics on http://localhost:9109/metrics")
     try:
         async with ContextSummarizer(
-            ScriptedModel("The nightly sync for tenant T-310 aborted."),
-            target_budget=DEMO_BUDGET,
-            summary_budget=DEMO_BUDGET,
-            trigger=("tokens", 500),
-            keep=("messages", 2),
-            sink=PrometheusEventSink(registry),
+            ContextSageConfig(
+                model=ScriptedModel(
+                    "Why did the nightly sync for tenant T-310 fail?\n"
+                    "2026-10-04T11:00:00Z ERROR sync aborted for T-310"
+                ),
+                budget=BudgetConfig(
+                    target=DEMO_BUDGET,
+                    summary=DEMO_BUDGET,
+                    target_counter=TokenizerTokenCounter(),
+                    summary_counter=TokenizerTokenCounter(),
+                ),
+                reduction=ReductionConfig(trigger=("tokens", 500), keep=("messages", 2)),
+                sink=PrometheusEventSink(registry),
+            )
         ) as summarizer:
             for size in (50, 400, 1_500):
-                await summarizer.summarize(history(size))
+                await summarizer.summarize(SummarizationRequest(messages=history(size)))
         await asyncio.sleep(int(os.environ.get("OBSERVABILITY_DEMO_SECONDS", "60")))
     finally:
         server.shutdown()

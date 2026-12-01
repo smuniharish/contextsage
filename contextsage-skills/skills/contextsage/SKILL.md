@@ -16,7 +16,7 @@ compatibility: >-
   Python 3.12 or newer. Install contextsage from PyPI; install
   contextsage[langchain] for the optional LangChain and LangGraph integration.
 metadata:
-  version: "1.0.1"
+  version: "2.0.0"
   documentation: "https://contextsage.readthedocs.io/"
 ---
 
@@ -60,67 +60,77 @@ summarizer or a replacement for the agent framework.
      `contextsage.integrations.langchain`.
    - Use `contextsage-extend` to implement a custom adapter or dependency
      component.
-3. Configure the actual target and summary `ModelBudget` values, including
-   provider overhead and suitable model-specific token counters. Explicitly
-   opt into `same_model_budget=True` only for a shared budget. Implement
-   `parsefabric.LanguageModel` or use the optional `LangChainSummaryModel`.
-4. Choose the reduction strategy and bounds. Sequential is the default;
-   hierarchical and caller-assigned grouped reduction are opt-in. Mark exact
-   requirements with `ProtectedSpan` or `protected_texts`.
+3. Build one `ContextSageConfig`. Put the actual target and summary
+   `ModelBudget` values and model-specific token counters in `BudgetConfig`,
+   including provider overhead; pass the same budget twice only when both
+   calls use the same model. Implement `parsefabric.LanguageModel` or use the
+   optional `LangChainSummaryModel`.
+4. Choose the reduction strategy and bounds in `ReductionConfig`. Sequential
+   is the default; hierarchical and caller-assigned grouped reduction are
+   opt-in. Mark exact requirements with `ProtectedSpan`,
+   `ReductionConfig.protected_texts` or `SummarizationRequest.protected_texts`.
 5. Preserve lineage, group IDs and protected spans in framework messages or
-   checkpoint metadata. Pass the
-   same `thread_id` to `summarize` and `lineage`.
+   checkpoint metadata. Pass the same `thread_id` in `SummarizationRequest`
+   and `LineageQuery`.
 6. Add a scripted-model test for the representative history and failure
    cases. Run the focused tests and relevant package checks.
 
 ## Core usage
 
-Convert native messages with `FrameworkAdapter`, then use the returned
-history only when the engine produces a result:
+Construct the engine from one config, convert native messages with
+`FrameworkAdapter`, and use the history the engine returns:
 
 ```python
+from contextsage import SummarizationRequest
+
+
 async def summarize_turn(engine, messages, thread_id):
-    result = await engine.summarize(messages, thread_id=thread_id)
-    if result is None:
-        return messages
+    result = await engine.summarize(
+        SummarizationRequest(messages=messages, thread_id=thread_id),
+    )
     return list(result.messages)
 ```
 
-`summarize` returns `None` when no trigger fires. When it rewrites a history,
-the `SummarizationResult` contains the complete replacement messages and a
-content-free `SummarizationEvent`.
+`engine` is a `ContextSummarizer(config)`, used as an async context manager
+or closed with `aclose()`. `result.changed` is `False` and `result.event` is
+`None` when no trigger fires; otherwise `result.messages` is the complete
+replacement history and `result.event` is a content-free
+`SummarizationEvent`.
 
 ## Configuration guide
 
 | Need | Use |
 | --- | --- |
-| Trigger | `("tokens", n)`, `("messages", n)`, a conjunction mapping, or a list of alternatives |
-| Model budgets | Separate `target_budget` and `summary_budget` using `ModelBudget` |
-| Overflow strategy | `SequentialReduction`, `HierarchicalReduction`, or `GroupedReduction` |
-| Bound model work | `max_model_calls`, `max_concurrency`, and optionally `max_chunk_tokens` |
-| Keep recent context | `keep=("messages", n)`, token count, or context-window fraction; explicit keep is hard unless adaptive |
+| Trigger | `ReductionConfig(trigger=...)`: `("tokens", n)`, `("messages", n)`, a conjunction mapping, or a list of alternatives |
+| Model budgets | `BudgetConfig(target=..., summary=..., target_counter=..., summary_counter=...)` with `ModelBudget` |
+| Overflow strategy | `ReductionConfig(strategy=...)`: `SequentialReduction`, `HierarchicalReduction`, or `GroupedReduction` |
+| Bound model work | `max_model_calls`, `max_concurrency`, and optionally `max_chunk_tokens` on `ReductionConfig` |
+| Keep recent context | `ReductionConfig(keep=...)`: message count, token count, or context-window fraction; explicit keep is hard unless `adaptive_keep=True` |
 | Protect exact text | `ProtectedSpan` or `protected_texts`, including across lineage |
 | Group by task or source | `Message.group_id` or `GroupingPolicy`; grouped ordering is explicit |
-| Preserve domain identifiers | Extend `DEFAULT_IDENTIFIER_PATTERNS` with compiled regexes |
-| Change content parsing | `ParsingOptions` and parsefabric extension points |
-| Change preservation behavior | A built-in policy or `PreservationPolicy` ABC |
+| Preserve domain identifiers | `AnalysisConfig(identifier_patterns=[*DEFAULT_IDENTIFIER_PATTERNS, ...])` |
+| Change content parsing | `AnalysisConfig(parsing=ParsingOptions(...))` and parsefabric extension points |
+| Change preservation behavior | `AnalysisConfig(policy=...)`: a built-in policy or `PreservationPolicy` ABC |
 | Count model tokens | `TokenCounter` ABC or parsefabric `Tokenizer` through `TokenizerTokenCounter` |
-| Export events | `EventSink`, `CompositeEventSink`, or `OpenTelemetryEventSink` |
-| Persist lineage | Supply an agxai `ProvenanceStore` through `create_agxai_runtime` |
+| Export events | `ContextSageConfig(sink=...)`: `EventSink`, `CompositeEventSink`, or `OpenTelemetryEventSink` |
+| Persist lineage | Register an agxai `ProvenanceStore` on an `XAIRuntime` passed as `ContextSageConfig(runtime=...)` |
 
 Use `ContextSummarizer.prepare()` during startup when parsing resources must
 be validated before traffic. Keep cancellation propagation intact. List
-framework control-flow exception types in `propagate_errors`; ordinary model failures and unsatisfiable constraints
-raise `ReductionError` instead of silently trimming the history.
+framework control-flow exception types in `ContextSageConfig.propagate_errors`;
+ordinary model failures and unsatisfiable constraints raise `ReductionError`
+instead of silently trimming the history. Invalid configuration or requests
+raise `ConfigurationError`.
 
 ## LangChain integration
 
 Install `contextsage[langchain]` and import
-`IntelligentSummarizationMiddleware` from
-`contextsage.integrations.langchain`. Use it in LangChain agent middleware;
-do not instantiate the integration through a core-package import. The
-integration adapts native messages, summary-model calls, token counting and
-framework control-flow errors.
+`IntelligentSummarizationMiddleware` and `LangChainMiddlewareConfig` from
+`contextsage.integrations.langchain`. Construct the middleware from
+`LangChainMiddlewareConfig(context=ContextSageConfig(...))` and use it in
+LangChain agent middleware; close it with `aclose()`. The integration adapts
+native messages, summary-model calls, token counting and framework
+control-flow errors.
 
 For Deep Agents or LangGraph Swarm, inspect the installed versions and follow
 their documented middleware APIs. Do not assume framework-specific setup
@@ -134,8 +144,8 @@ that is not shown in the current examples:
 - Keep application integration asynchronous and framework-specific code at
   the adapter boundary.
 - Do not infer public arguments from private modules; use the API reference.
-- Keep `validation_enabled=True` unless a separately tested validation layer
-  replaces it.
+- Fact, tool-relationship and exact-text validation is always on; do not
+  bypass it with a post-processing step that drops content.
 - Do not log message content or use conversation IDs as metric labels.
 - Summary providers see submitted chunks; exact protection is not redaction.
 - Fit is relative to the configured counters and overhead; summaries do not

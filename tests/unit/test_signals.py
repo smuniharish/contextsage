@@ -24,7 +24,7 @@ from contextsage._pipeline.signals import (
             ("3f2b9c1e-1d2a-4c5b-9e8f-0123456789ab",),
         ),
         ("ticket INC-9931 and TX-991", ("INC-9931", "TX-991")),
-        ("request_id=req-77 trace-id: 'abc'", ("request_id=req-77", "trace-id: 'abc")),
+        ("request_id=req-77 trace-id: 'abc'", ("request_id=req-77", "trace-id: 'abc'")),
         ("for customer 456 and order #42", ("customer 456", "order #42")),
         ("UTF-8 and a 12-step plan", ()),
     ],
