@@ -12,28 +12,10 @@ through a `FrameworkAdapter`.
 
 ## Data flow
 
-```text
-Framework messages
-       |
-FrameworkAdapter
-       |
-contextsage.Message history
-       |
-ContextSummarizer
-  | count and trigger
-  | parse, analyze, preserve
-  | compact structured content
-  | reduce bounded chunks with selected strategy
-  | validate exact text, facts, tools and target budget
-  +----> agxai provenance store
-  +----> EventSink
-       |
-rewritten Message history
-       |
-FrameworkAdapter
-       |
-Framework messages
-```
+Applications convert framework messages into a neutral history, call the
+summarizer, and convert any replacement history back. The configured model,
+provenance store and event sink provide the external integration boundaries.
+When no rewrite is needed, `SummarizationResult.changed` is false.
 
 ## Components
 

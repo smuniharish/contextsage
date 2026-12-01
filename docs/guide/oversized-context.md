@@ -135,6 +135,6 @@ tool relationships and impossible budgets fail explicitly. Keep the original
 history and choose an application-approved retry, alternate model or user
 response rather than sending an oversized original to the target model.
 
-Run the [strategy example](../../examples/reduction_strategies.py) for all
+Run the [strategy example](https://github.com/smuniharish/contextsage/blob/master/examples/reduction_strategies.py) for all
 three options. See [validation and recovery](validation-recovery.md) and
 [security](../operations/security.md) for operational constraints.

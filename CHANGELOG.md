@@ -27,6 +27,23 @@ features and improvements.
 - Upgraded to parsefabric 2 and agxai 2 and to the latest stable releases of
   every dependency.
 
+## [1.0.2]
+
+- Added live PyPI download badges to the README and documentation home page.
+- Fixed the installation check example and improved preservation diagram
+  readability.
+- Simplified public architecture diagrams while retaining integration,
+  configuration, validation and recovery guidance.
+- Corrected documentation links to repository examples and contributor guides.
+- Documented independently maintained dependency and integration Agent Skills.
+- Refreshed the dependency lockfile and development tooling, and documented
+  maintainer-controlled manual release steps.
+- Raised the minimum supported versions of agxai, parsefabric, the optional
+  LangChain integration and several example dependencies to current stable
+  releases.
+- Made the generated API overview more conceptual and clarified upstream
+  skill availability and installation options.
+
 ## [1.0.1]
 
 - Added the asynchronous, framework-neutral `ContextSummarizer` engine and
@@ -41,4 +58,5 @@ features and improvements.
   documentation, with an API reference generated from the source.
 
 [2.0.0]: https://github.com/smuniharish/contextsage/releases/tag/v2.0.0
+[1.0.2]: https://pypi.org/project/contextsage/1.0.2/
 [1.0.1]: https://github.com/smuniharish/contextsage/releases/tag/v1.0.1

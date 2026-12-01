@@ -1,16 +1,7 @@
 flowchart TB
-    start(["ContextSummarizer.summarize"]) --> count["Count full history"]
-    count --> trigger{"Trigger met, or<br/>context budget exceeded?"}
-    trigger -- no --> unchanged(["Return None"])
-    trigger -- yes --> parse["Parse, score and identify<br/>must-preserve facts"]
-    parse --> compact["Compact structured<br/>content by policy"]
-    compact --> reduce{"Summary calls needed?"}
-    reduce -- yes --> chunks["Plan bounded chunks<br/>using selected strategy"]
-    chunks --> model["Count complete request and<br/>call LanguageModel"]
-    model -- "failure" --> failed(["Raise an error; retain<br/>the caller's history"])
-    model --> validate["Restore required facts and<br/>check exact text and tools"]
-    reduce -- no --> validate
-    validate --> fits{"Target budget and<br/>constraints satisfied?"}
-    fits -- no --> failed
-    fits -- yes --> record["Record agxai lineage<br/>and deliver event"]
-    record --> result(["Return rewritten history"])
+    start(["Message history"]) --> trigger{"Summarization needed?"}
+    trigger -- no --> unchanged(["Return the history unchanged"])
+    trigger -- yes --> summarize["Preserve, compact and reduce<br/>with the configured model"]
+    summarize --> check{"Facts, exact text, tools<br/>and budget valid?"}
+    check -- yes --> result(["Return rewritten history<br/>and event"])
+    check -- no --> error(["Raise; the caller's<br/>history is untouched"])

@@ -12,11 +12,11 @@ safe to apply. The summary text itself is written by your summary model. See
 [what ContextSage reuses from LangChain](integrations.md#what-contextsage-reuses-from-langchain).
 
 <figure class="diagram" markdown="span">
-  ![ContextSummarizer counts tokens, evaluates the trigger, analyzes and compacts history, summarizes older messages, validates facts, and records lineage and events.](../assets/diagrams/pipeline.png){ width="720" }
+  ![The summarizer returns either no change or a rewritten history with an event.](../assets/diagrams/pipeline.png){ width="720" }
   <figcaption>One asynchronous summarization call.</figcaption>
 </figure>
 
-## Processing stages
+## Summarization
 
 1. **Count and decide.** The configured target `TokenCounter` counts the
    history. `ReductionConfig.trigger` or the available target budget

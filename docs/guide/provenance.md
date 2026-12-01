@@ -65,4 +65,4 @@ agxai configuration, a registry, application/tenant/graph identity, plugins,
 custom state capture, and custom observability, attribution, explanation,
 policy and capture-policy providers. See
 [downstream customization](integrations.md#downstream-customization) and the
-[PostgreSQL example](../../examples/postgres_store.py).
+[PostgreSQL example](https://github.com/smuniharish/contextsage/blob/master/examples/postgres_store.py).

@@ -39,7 +39,7 @@ It must not assume a failed call emitted a successful summarization event.
 Exception types in `ContextSageConfig.propagate_errors` (for example a
 framework's control-flow exceptions) and cancellation propagate unchanged.
 Cancellation never leaves a partially applied rewrite: the caller keeps its
-original history. See the [recovery example](../../examples/recovery.py).
+original history.
 
 ## Observe successful outcomes
 
@@ -47,3 +47,6 @@ original history. See the [recovery example](../../examples/recovery.py).
 `recovery_status` is `none_needed` or `restated_facts`. Track
 reduction failures separately in the application and monitor successful
 events with [observability](observability.md).
+
+See the [recovery example](https://github.com/smuniharish/contextsage/blob/master/examples/recovery.py) and the
+[event reference](../reference/index.md#configuration-and-events).

@@ -37,14 +37,11 @@ your provider's async client, or install the LangChain extra and use
 ```python
 import contextsage
 
-print(contextsage.__version__)
+assert contextsage.__version__
 ```
 
-Output:
-
-```text
-2.0.0
-```
+A successful check produces no output. To print the installed version, run
+`python -c "import contextsage; print(contextsage.__version__)"`.
 
 ## Code detection
 
