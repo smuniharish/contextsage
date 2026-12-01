@@ -178,22 +178,29 @@ jobs:
           "$RUNNER_TEMP/wheel/bin/python" - <<'PY'
           import importlib
           import importlib.util
+          import pkgutil
 
           import contextsage
 
-          for module in (
-              "contracts",
-              "engine",
-              "errors",
-              "events",
-              "messages",
-              "parsing",
-              "policies",
-              "provenance",
-              "sinks",
-              "tokens",
-          ):
-              importlib.import_module(f"contextsage.{module}")
+          modules = [
+              module.name
+              for module in pkgutil.walk_packages(
+                  contextsage.__path__,
+                  f"{contextsage.__name__}.",
+                  onerror=lambda name: None,
+              )
+              if not module.name.startswith("contextsage.integrations.")
+          ]
+          assert "contextsage.engine" in modules, modules
+          for module in modules:
+              importlib.import_module(module)
+
+          try:
+              importlib.import_module("contextsage.integrations.langchain")
+          except ImportError as error:
+              assert 'contextsage[langchain]' in str(error), error
+          else:
+              raise AssertionError("the LangChain integration imported without its extra")
 
           for optional in ("langchain", "langchain_core", "langgraph"):
               assert importlib.util.find_spec(optional) is None, (
