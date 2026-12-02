@@ -113,7 +113,7 @@ to the original messages.
 
 **Arguments**
 
-- `request`: Summary ID and the thread passed to `summarize`.
+- `request`: Summary ID, and the thread and graph passed to `summarize`.
 
 **Returns**
 
@@ -129,12 +129,12 @@ Delete the provenance recorded for a conversation thread.
 
 Use it when a conversation is erased, for example to honor a
 retention policy or a deletion request. Only links ContextSage
-recorded for the thread are removed; agxai run records of the agent
-itself are kept.
+recorded for that thread of that graph are removed; other threads,
+other graphs and agxai run records of the agent itself are kept.
 
 **Arguments**
 
-- `request`: The thread passed to `summarize`.
+- `request`: The thread and graph passed to `summarize`.
 
 **Returns**
 
@@ -772,7 +772,7 @@ How far JSON documents may be compacted.
 
 - `MINIFY`: Remove insignificant whitespace only.
 - `COLLAPSE_RUNS`: Also replace runs of identical consecutive list items with ``{"__repeated__": n, "value": item}``, which loses nothing.
-- `SAMPLE`: Also collapse identical items anywhere in a list and keep only the first and last five entries of long lists, with ``{"__omitted__": n}`` between. Applied only to compressible content; other content gets `COLLAPSE_RUNS`.
+- `SAMPLE`: Also keep only the first and last five entries of long lists, with ``{"__omitted__": n}`` between, after collapsing consecutive runs. Item order is always preserved. Applied only to compressible content; other content gets `COLLAPSE_RUNS`.
 
 ### `PreservationThresholds` { #contextsage.PreservationThresholds }
 
@@ -874,26 +874,35 @@ class SummarizationRequest:
 
 One history and its per-invocation provenance scope and exact protections.
 
+Lineage is recorded only when ``thread_id`` is set; it is scoped to
+``graph_id``, or the runtime's graph when omitted, and that thread.
+
 ### `LineageQuery` { #contextsage.LineageQuery }
 
 ```python
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LineageQuery:
     summary_id: str
-    thread_id: str | None = None
+    thread_id: str
+    graph_id: str | None = None
 ```
 
-Identify a summary and conversation for a lineage query.
+Identify a summary and the graph and thread it was recorded under.
+
+``graph_id`` defaults to the runtime's graph, as in `SummarizationRequest`.
 
 ### `LineageDeletion` { #contextsage.LineageDeletion }
 
 ```python
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LineageDeletion:
-    thread_id: str | None
+    thread_id: str
+    graph_id: str | None = None
 ```
 
-Identify the conversation whose stored lineage should be removed.
+Identify the graph and thread whose stored lineage should be removed.
+
+``graph_id`` defaults to the runtime's graph, as in `SummarizationRequest`.
 
 ### `ParsingOptions` { #contextsage.ParsingOptions }
 

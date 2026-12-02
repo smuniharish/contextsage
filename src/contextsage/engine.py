@@ -280,7 +280,7 @@ class ContextSummarizer:
         to the original messages.
 
         Args:
-            request: Summary ID and the thread passed to `summarize`.
+            request: Summary ID, and the thread and graph passed to `summarize`.
 
         Returns:
             The ``derived_from`` links, each from a source to what it became.
@@ -288,18 +288,20 @@ class ContextSummarizer:
         if not isinstance(request, LineageQuery):
             raise ConfigurationError("request must be a LineageQuery")
         async with self._operation():
-            return await self._provenance.lineage(request.summary_id, request.thread_id)
+            return await self._provenance.lineage(
+                request.summary_id, request.thread_id, request.graph_id
+            )
 
     async def delete_lineage(self, request: LineageDeletion) -> int:
         """Delete the provenance recorded for a conversation thread.
 
         Use it when a conversation is erased, for example to honor a
         retention policy or a deletion request. Only links ContextSage
-        recorded for the thread are removed; agxai run records of the agent
-        itself are kept.
+        recorded for that thread of that graph are removed; other threads,
+        other graphs and agxai run records of the agent itself are kept.
 
         Args:
-            request: The thread passed to `summarize`.
+            request: The thread and graph passed to `summarize`.
 
         Returns:
             The number of records the ``ProvenanceStore`` removed.
@@ -307,7 +309,7 @@ class ContextSummarizer:
         if not isinstance(request, LineageDeletion):
             raise ConfigurationError("request must be a LineageDeletion")
         async with self._operation():
-            return await self._provenance.delete(request.thread_id)
+            return await self._provenance.delete(request.thread_id, request.graph_id)
 
     async def aclose(self) -> None:
         """Flush the sink and release what the summarizer created.

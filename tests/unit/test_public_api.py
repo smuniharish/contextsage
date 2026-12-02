@@ -156,8 +156,11 @@ def test_reduction_triggers_are_frozen_copies():
             ),
             "unique",
         ),
-        (lambda: LineageQuery(summary_id=" "), "summary_id"),
+        (lambda: LineageQuery(summary_id=" ", thread_id="t"), "summary_id"),
+        (lambda: LineageQuery(summary_id="s", thread_id=" "), "thread_id"),
+        (lambda: LineageQuery(summary_id="s", thread_id="t", graph_id=""), "graph_id"),
         (lambda: LineageDeletion(thread_id=""), "thread_id"),
+        (lambda: LineageDeletion(thread_id=None), "thread_id"),  # type: ignore[arg-type]
     ],
 )
 def test_requests_and_analysis_reject_invalid_input(build, message):

@@ -119,6 +119,15 @@ def test_readme_and_documentation_use_the_project_logo():
     assert 'alt="ContextSage logo"' in readme
 
 
+def test_readme_links_resolve_on_pypi():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    targets = re.findall(r"\]\(([^)\s]+)\)|href=\"([^\"]+)\"", readme)
+    links = [link for pair in targets for link in pair if link]
+    relative = [link for link in links if not link.startswith(("https://", "#"))]
+    message = "PyPI renders the README without the repository, so links must be absolute"
+    assert relative == [], message
+
+
 def test_readthedocs_uv_commands_use_its_virtual_environment():
     configuration = (ROOT / ".readthedocs.yaml").read_text(encoding="utf-8")
     commands = [

@@ -88,9 +88,10 @@ class JSONCompaction(StrEnum):
     """Also replace runs of identical consecutive list items with
     ``{"__repeated__": n, "value": item}``, which loses nothing."""
     SAMPLE = "sample"
-    """Also collapse identical items anywhere in a list and keep only the first
-    and last five entries of long lists, with ``{"__omitted__": n}`` between.
-    Applied only to compressible content; other content gets `COLLAPSE_RUNS`."""
+    """Also keep only the first and last five entries of long lists, with
+    ``{"__omitted__": n}`` between, after collapsing consecutive runs. Item
+    order is always preserved. Applied only to compressible content; other
+    content gets `COLLAPSE_RUNS`."""
 
 
 @dataclass(frozen=True, slots=True)

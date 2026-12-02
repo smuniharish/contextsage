@@ -152,3 +152,4 @@ def test_maximum_compression_never_invents_values(items):
     assert values <= set(items)
     if not sampled:
         assert values == set(items)
+        assert expand(compressed) == items

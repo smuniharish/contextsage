@@ -4,7 +4,7 @@ Run: python examples/policies.py
 
 `MaximumPreservationPolicy` only minifies JSON. `BalancedPolicy` (the default)
 also collapses runs of identical items, which loses nothing.
-`MaximumCompressionPolicy` groups identical items anywhere in a list and
+`MaximumCompressionPolicy` collapses consecutive identical list items and
 samples long lists. A policy is a `PreservationPolicy` subclass, so a custom
 one picks its own score thresholds and JSON compaction.
 """

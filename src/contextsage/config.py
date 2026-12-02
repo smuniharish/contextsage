@@ -189,7 +189,11 @@ class ContextSageConfig:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SummarizationRequest:
-    """One history and its per-invocation provenance scope and exact protections."""
+    """One history and its per-invocation provenance scope and exact protections.
+
+    Lineage is recorded only when ``thread_id`` is set; it is scoped to
+    ``graph_id``, or the runtime's graph when omitted, and that thread.
+    """
 
     messages: Sequence[Message]
     thread_id: str | None = None
@@ -213,21 +217,31 @@ class SummarizationRequest:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LineageQuery:
-    """Identify a summary and conversation for a lineage query."""
+    """Identify a summary and the graph and thread it was recorded under.
+
+    ``graph_id`` defaults to the runtime's graph, as in `SummarizationRequest`.
+    """
 
     summary_id: str
-    thread_id: str | None = None
+    thread_id: str
+    graph_id: str | None = None
 
     def __post_init__(self) -> None:
         _identifier(self.summary_id, "summary_id", required=True)
-        _identifier(self.thread_id, "thread_id")
+        _identifier(self.thread_id, "thread_id", required=True)
+        _identifier(self.graph_id, "graph_id")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LineageDeletion:
-    """Identify the conversation whose stored lineage should be removed."""
+    """Identify the graph and thread whose stored lineage should be removed.
 
-    thread_id: str | None
+    ``graph_id`` defaults to the runtime's graph, as in `SummarizationRequest`.
+    """
+
+    thread_id: str
+    graph_id: str | None = None
 
     def __post_init__(self) -> None:
-        _identifier(self.thread_id, "thread_id")
+        _identifier(self.thread_id, "thread_id", required=True)
+        _identifier(self.graph_id, "graph_id")

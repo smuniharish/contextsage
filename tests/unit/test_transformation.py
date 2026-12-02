@@ -152,15 +152,52 @@ def test_collapsing_never_lengthens_the_document():
     )
 
 
-def test_maximum_compression_groups_and_samples():
+def test_maximum_compression_samples_without_reordering():
     compacted = json.loads(compact_json(DOCUMENT, JSONCompaction.SAMPLE))
-    assert compacted["items"] == [
-        {"__repeated__": 5, "value": {"sku": "A-1"}},
-        {"sku": "B-2"},
-    ]
+    assert expand(compacted) == DOCUMENT
+    first, second = {"s": "retrying primary"}, {"s": "connected replica"}
+    alternating = [first, second] * 3 + [first]
+    assert json.loads(compact_json(alternating, JSONCompaction.SAMPLE)) == alternating
     long_list = list(range(30))
     sampled = json.loads(compact_json(long_list, JSONCompaction.SAMPLE))
     assert sampled == [0, 1, 2, 3, 4, {"__omitted__": 20}, 25, 26, 27, 28, 29]
+
+
+def test_json_compaction_keeps_number_literals_and_duplicate_keys():
+    text = (
+        '{\n  "amount": 0.10000000000000000555,\n  "big": 1234567890123456789012.5,'
+        '\n  "n": 1.10,\n  "k": 1,\n  "k": 2\n}'
+    )
+    unit = Unit(
+        unit_id="u",
+        message_index=0,
+        role="tool",
+        kind=Kind.JSON,
+        text=text,
+        first_line=1,
+        line_severities=(),
+        identifiers=(),
+        document=ParsedJSON({"amount": 0.1}),
+    )
+    assert compact(unit, mode=JSONCompaction.MINIFY, lossy=True) == (
+        '{"amount":0.10000000000000000555,"big":1234567890123456789012.5,"n":1.10,"k":1,"k":2}'
+    )
+
+
+def test_non_standard_json_is_kept_unchanged():
+    for text in ('{"value":   NaN}', 'Result: {"rows": [1, 1, 1, 1, 1, 1, 1, 1]}'):
+        unit = Unit(
+            unit_id="u",
+            message_index=0,
+            role="tool",
+            kind=Kind.JSON,
+            text=text,
+            first_line=1,
+            line_severities=(),
+            identifiers=(),
+            document=ParsedJSON({"rows": [1] * 8}),
+        )
+        assert compact(unit, mode=JSONCompaction.COLLAPSE_RUNS, lossy=True) is None
 
 
 def test_non_ascii_text_is_kept_readable():

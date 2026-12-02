@@ -23,10 +23,11 @@ _RUN_NAMESPACE = uuid5(NAMESPACE_URL, "https://github.com/smuniharish/contextsag
 class ProvenanceRecorder:
     """Writes one ``derived_from`` link per summarized message.
 
-    Links are scoped to a run whose ID is derived from the thread ID, so the
-    lineage of any summary in a thread can be queried later without knowing
-    which agent run produced it. Recording is best effort: a store failure is
-    logged and never interrupts the caller.
+    Links are scoped to a run whose ID is derived from the graph and thread
+    IDs, so the lineage of any summary in a conversation can be queried later
+    without knowing which agent run produced it, and conversations of
+    different graphs never share a scope. Recording is best effort: a store
+    failure is logged and never interrupts the caller.
 
     Args:
         runtime: The agxai runtime whose registered ``ProvenanceStore`` and
@@ -41,13 +42,18 @@ class ProvenanceRecorder:
         """The store currently registered on the runtime."""
         return self.runtime.registry.require(ProvenanceStore)
 
-    def context(self, thread_id: str | None, graph_id: str | None = None) -> ExecutionContext:
-        """Return the provenance scope of a conversation thread."""
+    def context(self, thread_id: str, graph_id: str | None = None) -> ExecutionContext:
+        """Return the provenance scope of one conversation thread of one graph.
+
+        ``graph_id`` defaults to the runtime's graph, so recording, lookup and
+        deletion resolve the same scope when given the same identifiers.
+        """
+        graph = graph_id or self.runtime.graph_id
         return ExecutionContext(
             application_id=self.runtime.application_id,
             tenant_id=self.runtime.tenant_id,
-            graph_id=graph_id or self.runtime.graph_id,
-            run_id=uuid5(_RUN_NAMESPACE, thread_id or ""),
+            graph_id=graph,
+            run_id=uuid5(_RUN_NAMESPACE, f"{graph}\x00{thread_id}"),
             thread_id=thread_id,
         )
 
@@ -62,22 +68,25 @@ class ProvenanceRecorder:
     ) -> None:
         """Link every source message to the summary that replaced it.
 
+        Links are written only for a known thread: without one there is no
+        scope that a later lookup or deletion could address unambiguously.
         Inside an instrumented agxai call, the summary is also recorded as a
         memory write of the active run.
         """
-        context = self.context(thread_id, graph_id)
-        store = self.store
         try:
-            for source_id in source_ids:
-                await store.write(
-                    ProvenanceLink(
-                        source_id=source_id,
-                        target_id=summary_id,
-                        relation=RELATION,
-                        context=context,
-                        metadata={"recorded_by": MEMORY_NAMESPACE},
+            if thread_id is not None:
+                context = self.context(thread_id, graph_id)
+                store = self.store
+                for source_id in source_ids:
+                    await store.write(
+                        ProvenanceLink(
+                            source_id=source_id,
+                            target_id=summary_id,
+                            relation=RELATION,
+                            context=context,
+                            metadata={"recorded_by": MEMORY_NAMESPACE},
+                        )
                     )
-                )
             run = self.runtime.current_run
             if run is not None:
                 await self.runtime.record_memory(
@@ -97,13 +106,13 @@ class ProvenanceRecorder:
             )
 
     async def lineage(
-        self, summary_id: str, thread_id: str | None, graph_id: str | None = None
+        self, summary_id: str, thread_id: str, graph_id: str | None = None
     ) -> tuple[ProvenanceLink, ...]:
         """Return every upstream link of a summary, nearest first."""
         return tuple(
             await self.store.lineage(summary_id, context=self.context(thread_id, graph_id))
         )
 
-    async def delete(self, thread_id: str | None) -> int:
+    async def delete(self, thread_id: str, graph_id: str | None = None) -> int:
         """Delete every link recorded for a thread and return how many records were removed."""
-        return await self.store.delete_run(self.context(thread_id))
+        return await self.store.delete_run(self.context(thread_id, graph_id))

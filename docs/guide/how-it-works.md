@@ -62,7 +62,9 @@ Event-sink delivery errors are logged without failing the agent turn.
 Each summary has a stable ID and embeds its lineage in `Message.lineage`.
 `ContextSummarizer.lineage(LineageQuery(summary_id=..., thread_id=...))`
 queries agxai for the
-links back to original messages. Store the same lineage metadata when
+links back to original messages. Links are recorded only for requests with a
+`thread_id` and are scoped to that thread and its graph. Store the same lineage
+metadata when
 checkpointing or adapting messages so later generations remain connected.
 
 See [oversized-context reduction](oversized-context.md),

@@ -116,30 +116,58 @@ def collapse_repeats(unit: Unit) -> str:
     return "".join(output)
 
 
-def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+class _Number(str):
+    """A JSON number kept as its original literal, so no precision is lost."""
+
+    __slots__ = ()
+
+
+class _Object(tuple[tuple[str, object], ...]):
+    """A JSON object kept as ordered pairs, so duplicate keys survive."""
+
+    __slots__ = ()
+
+
+def _reject_constant(name: str) -> object:
+    raise ValueError(f"non-standard JSON constant {name}")
+
+
+def load_exact(text: str) -> object:
+    """Parse JSON text without altering numbers, key order or duplicate keys.
+
+    Raises:
+        ValueError: If the text is not standard JSON.
+    """
+    return json.loads(
+        text,
+        parse_float=_Number,
+        parse_int=_Number,
+        parse_constant=_reject_constant,
+        object_pairs_hook=_Object,
+    )
 
 
 def _dumps(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, _Number):
+        return str(value)
+    if isinstance(value, _Object):
+        return "{" + ",".join(f"{_dumps(key)}:{_dumps(item)}" for key, item in value) + "}"
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{_dumps(key)}:{_dumps(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(_dumps(item) for item in value) + "]"
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
 def _compact_list(items: list[object], *, sample: bool) -> list[object]:
-    """Collapse identical items and sample long lists, only where that is shorter.
+    """Collapse identical adjacent items and sample long lists, only where shorter.
 
-    Items that are not collapsed keep their original order.
+    Only consecutive runs collapse, so item order is always preserved.
     """
-    keys = [_canonical(item) for item in items]
-    if sample:
-        positions: dict[str, list[int]] = {}
-        for index, key in enumerate(keys):
-            positions.setdefault(key, []).append(index)
-        groups = list(positions.values())
-    else:
-        groups = [
-            [index for index, _ in run]
-            for _, run in groupby(enumerate(keys), key=lambda pair: pair[1])
-        ]
+    keys = [_dumps(item) for item in items]
+    groups = [
+        [index for index, _ in run] for _, run in groupby(enumerate(keys), key=lambda pair: pair[1])
+    ]
     markers: dict[int, object] = {}
     skipped: set[int] = set()
     for indexes in groups:
@@ -162,6 +190,8 @@ def _compact_list(items: list[object], *, sample: bool) -> list[object]:
 
 
 def _compact_value(value: object, *, sample: bool) -> object:
+    if isinstance(value, _Object):
+        return _Object((key, _compact_value(item, sample=sample)) for key, item in value)
     if isinstance(value, dict):
         return {key: _compact_value(item, sample=sample) for key, item in value.items()}
     if isinstance(value, list):
@@ -173,6 +203,7 @@ def compact_json(value: object, mode: JSONCompaction) -> str:
     """Re-serialize a JSON document compactly; see `JSONCompaction`.
 
     A run is collapsed, and a list sampled, only when the result is shorter.
+    Values from `load_exact` keep their original number literals and keys.
 
     Returns:
         The compact JSON text.
@@ -188,18 +219,24 @@ def compact(unit: Unit, *, mode: JSONCompaction, lossy: bool) -> str | None:
     Without ``lossy``, `JSONCompaction.SAMPLE` compacts JSON like
     `JSONCompaction.COLLAPSE_RUNS`, which loses nothing. Compaction that fails
     or does not make the text shorter is discarded, so the original content is
-    never at risk.
+    never at risk. JSON is re-read from the unit's own text so number literals,
+    key order and duplicate keys stay exact; text that is not standard JSON,
+    such as ``NaN``, is kept unchanged.
     """
     try:
         if unit.kind == Kind.JSON:
             if unit.document is None:
+                return None
+            try:
+                document = load_exact(unit.text)
+            except ValueError:
                 return None
             effective = (
                 JSONCompaction.COLLAPSE_RUNS
                 if mode is JSONCompaction.SAMPLE and not lossy
                 else mode
             )
-            core = compact_json(unit.document.value, effective)
+            core = compact_json(document, effective)
             leading = unit.text[: len(unit.text) - len(unit.text.lstrip())]
             new_text = leading + core + unit.text[len(unit.text.rstrip()) :]
         else:

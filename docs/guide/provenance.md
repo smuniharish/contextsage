@@ -11,8 +11,10 @@ state is checkpointed. Treat lineage and checkpoints as sensitive content.
 </figure>
 
 The engine writes agxai `ProvenanceLink` records for intermediate as well as
-final summaries. Use a thread ID consistently when
-summarizing and querying:
+final summaries. Links are scoped to the runtime's application and tenant,
+the graph (`graph_id`, defaulting to the runtime's graph) and the thread, so
+two graphs that reuse a thread ID never see or delete each other's lineage.
+Use the same thread and graph IDs when summarizing, querying and deleting:
 
 ```python
 from contextsage import LineageDeletion, LineageQuery, SummarizationRequest
@@ -31,9 +33,14 @@ async def summarize_and_trace(summarizer, messages):
     return links
 ```
 
-`delete_lineage(LineageDeletion(thread_id=...))` removes that thread's
-provenance links from the configured store and returns how many were removed.
-The summary messages remain unchanged.
+`delete_lineage(LineageDeletion(thread_id=..., graph_id=...))` removes that
+thread's provenance links from the configured store and returns how many were
+removed. The summary messages remain unchanged.
+
+A request without a `thread_id` writes no provenance links, because no later
+lookup or deletion could address them without affecting other conversations.
+Its summaries still carry `Message.lineage`, and inside an instrumented agxai
+run each summary is still recorded as a memory write of that run.
 
 ## Configure agxai storage and providers
 
@@ -54,7 +61,9 @@ async def summarize_with_store(config, store, messages):
     runtime.register(ProvenanceStore, store)
     try:
         async with ContextSummarizer(replace(config, runtime=runtime)) as summarizer:
-            return await summarizer.summarize(SummarizationRequest(messages=messages))
+            return await summarizer.summarize(
+                SummarizationRequest(messages=messages, thread_id="thread-42")
+            )
     finally:
         await runtime.close()
 ```

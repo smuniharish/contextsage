@@ -70,8 +70,9 @@ summarizer or a replacement for the agent framework.
    opt-in. Mark exact requirements with `ProtectedSpan`,
    `ReductionConfig.protected_texts` or `SummarizationRequest.protected_texts`.
 5. Preserve lineage, group IDs and protected spans in framework messages or
-   checkpoint metadata. Pass the same `thread_id` in `SummarizationRequest`
-   and `LineageQuery`.
+   checkpoint metadata. Pass the same `thread_id` (and `graph_id`, if set) in
+   `SummarizationRequest`, `LineageQuery` and `LineageDeletion`; requests
+   without a `thread_id` record no provenance links.
 6. Add a scripted-model test for the representative history and failure
    cases. Run the focused tests and relevant package checks.
 

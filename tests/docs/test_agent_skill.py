@@ -6,6 +6,9 @@ import json
 import re
 import tomllib
 
+import pytest
+from skills_ref import validate
+
 from tests.support.paths import ROOT, SKILLS
 
 NAMES = ("contextsage", "contextsage-extend")
@@ -33,6 +36,11 @@ def _frontmatter(name: str) -> tuple[dict[str, str], str]:
             fields[key] = value.strip()
     fields["description"] = " ".join(description)
     return fields, match["body"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_skill_passes_the_reference_validator(name):
+    assert validate(SKILLS / "skills" / name) == []
 
 
 def test_distribution_contains_both_skills_and_manifest():

@@ -24,6 +24,12 @@ features and improvements.
 - Reduction asks each summary for its share of the remaining deficit, and
   rewrites a lone summary only when no new content or merge is left, keeping
   model calls bounded on interleaved grouped timelines.
+- Scoped provenance to the graph and thread: `LineageQuery` and
+  `LineageDeletion` take a required `thread_id` and an optional `graph_id`,
+  graphs that reuse a thread ID stay isolated, and requests without a thread
+  record no provenance links.
+- JSON compaction keeps number literals, key order and duplicate keys exactly
+  as written, and never reorders list items; non-standard JSON is left as is.
 - Upgraded to parsefabric 2 and agxai 2 and to the latest stable releases of
   every dependency.
 

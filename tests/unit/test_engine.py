@@ -355,6 +355,57 @@ async def test_lineage_links_every_summarized_message():
         assert await engine.lineage(LineageQuery(summary_id=summary_id, thread_id="t1")) == ()
 
 
+async def test_lineage_is_isolated_between_graphs_sharing_a_thread_id():
+    async with summarizer() as engine:
+        ids: dict[str | None, str] = {}
+        for graph in ("billing", "support", None):
+            result = await engine.summarize(
+                SummarizationRequest(messages=chat(5), thread_id="shared", graph_id=graph)
+            )
+            assert result.event is not None
+            assert result.event.summary_id is not None
+            ids[graph] = result.event.summary_id
+
+        async def links(graph: str | None, summary: str | None = None) -> set[str]:
+            query = LineageQuery(
+                summary_id=summary or ids[graph], thread_id="shared", graph_id=graph
+            )
+            return {str(link.target_id) for link in await engine.lineage(query)}
+
+        assert await links("billing") == {ids["billing"]}
+        assert await links("support", ids["billing"]) == set()
+        assert await links(None) == {ids[None]}
+        deleted = await engine.delete_lineage(
+            LineageDeletion(thread_id="shared", graph_id="billing")
+        )
+        assert deleted == 3
+        assert await links("billing") == set()
+        assert await links("support") == {ids["support"]}
+        assert await links(None) == {ids[None]}
+
+
+async def test_summaries_without_a_thread_record_no_shared_lineage():
+    class RecordingStore(InMemoryProvenanceStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.writes: list[object] = []
+
+        @override
+        async def write(self, item: Execution | ProvenanceLink | CanonicalEvent) -> None:
+            self.writes.append(item)
+            await super().write(item)
+
+    store = RecordingStore()
+    runtime = XAIRuntime(application_id="contextsage")
+    runtime.register(ProvenanceStore, store)
+    async with summarizer(runtime=runtime) as engine:
+        result = await engine.summarize(SummarizationRequest(messages=chat(5)))
+    assert result.event is not None
+    assert result.event.summary_id is not None
+    assert store.writes == []
+    await runtime.close()
+
+
 async def test_summaries_of_summaries_increase_the_generation():
     async with summarizer() as engine:
         first = await engine.summarize(SummarizationRequest(messages=chat(5), thread_id="t"))
@@ -783,7 +834,9 @@ async def test_cancellation_during_cleanup_is_propagated_not_grouped():
 
 async def test_closing_after_the_owning_loop_stopped_fails_explicitly():
     engine = summarizer()
-    await asyncio.to_thread(lambda: asyncio.run(engine.lineage(LineageQuery(summary_id="unknown"))))
+    await asyncio.to_thread(
+        lambda: asyncio.run(engine.lineage(LineageQuery(summary_id="unknown", thread_id="t")))
+    )
     with pytest.raises(ContextSageError, match="owning event loop stops"):
         await engine.aclose()
 
@@ -822,7 +875,7 @@ async def test_provenance_failures_never_interrupt_summarization(caplog):
     runtime = XAIRuntime(application_id="contextsage")
     runtime.register(ProvenanceStore, BrokenStore())
     async with summarizer(runtime=runtime) as engine:
-        result = await engine.summarize(SummarizationRequest(messages=chat(5)))
+        result = await engine.summarize(SummarizationRequest(messages=chat(5), thread_id="t"))
     assert result.event is not None
     assert "could not record provenance" in caplog.text
     await runtime.close()

@@ -80,7 +80,10 @@ The integration provides:
 never infers the target model's limit. Access the engine through
 `middleware.summarizer`; use `alineage(LineageQuery(...))` and
 `adelete_lineage(LineageDeletion(...))` for asynchronous provenance
-operations, and `await middleware.aclose()` when the agent shuts down.
+operations, and `await middleware.aclose()` when the agent shuts down. The
+middleware records provenance under the LangGraph thread ID, and under the
+LangGraph Platform graph ID when one is present, otherwise the runtime's
+graph; pass the same IDs in those requests.
 
 ### What ContextSage reuses from LangChain
 

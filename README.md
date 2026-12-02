@@ -84,7 +84,7 @@ preserves facts such as identifiers and corrections, validates the result,
 and records lineage. If the history does not meet the trigger,
 `result.changed` is `False` and the history is returned unchanged. See the
 runnable [quickstart](https://github.com/smuniharish/contextsage/blob/master/examples/quickstart.py) and the
-[core concepts](docs/guide/how-it-works.md).
+[core concepts](https://contextsage.readthedocs.io/en/latest/guide/how-it-works/).
 
 The budgets above are illustrative: configure the actual agent and summary
 model limits, provider overhead, and model-specific token counters (the
@@ -94,7 +94,7 @@ explicitly grouped passes. It raises `ReductionError` when the configured
 constraints cannot be met safely. Validation is deterministic and checks
 selected facts and tool pairing, not semantic equivalence; protect exact text
 and choose a trusted provider when needed. See
-[oversized-context reduction](docs/guide/oversized-context.md).
+[oversized-context reduction](https://contextsage.readthedocs.io/en/latest/guide/oversized-context/).
 
 ## Integrations
 
@@ -134,7 +134,7 @@ def make_middleware(summary_model):
 
 Or implement `FrameworkAdapter` for your framework's message type. The
 adapter maps between native messages and the neutral `Message` model; no
-framework dependency is needed by the core. See the [LangChain integration](docs/guide/integrations.md)
+framework dependency is needed by the core. See the [LangChain integration](https://contextsage.readthedocs.io/en/latest/guide/integrations/)
 and [custom framework example](https://github.com/smuniharish/contextsage/blob/master/examples/custom_framework.py).
 
 ## Downstream customization
@@ -165,9 +165,9 @@ verified in CI. The
 installation, configuration, integration guides, operations guidance and the
 [API reference](https://contextsage.readthedocs.io/en/latest/reference/).
 
-ContextSage also publishes [Agent Skills](contextsage-skills/README.md) for
+ContextSage also publishes [Agent Skills](https://github.com/smuniharish/contextsage/blob/master/contextsage-skills/README.md) for
 coding agents that need to integrate or extend the package. The
-[skills guide](docs/agent-skills.md) also lists independently maintained
+[skills guide](https://contextsage.readthedocs.io/en/latest/agent-skills/) also lists independently maintained
 dependency and integration skills.
 
 ## Downloads
@@ -217,5 +217,5 @@ uv run ruff check .
 uv run pyrefly check
 ```
 
-See [contributing](CONTRIBUTING.md) and [testing](docs/development/testing.md).
-ContextSage is licensed under the [Apache License 2.0](LICENSE).
+See [contributing](https://github.com/smuniharish/contextsage/blob/master/CONTRIBUTING.md) and [testing](https://contextsage.readthedocs.io/en/latest/development/testing/).
+ContextSage is licensed under the [Apache License 2.0](https://github.com/smuniharish/contextsage/blob/master/LICENSE).

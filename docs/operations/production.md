@@ -21,7 +21,8 @@
 ## Runtime and resources
 
 - Use a persistent agxai `ProvenanceStore` when lineage must survive process
-  restarts.
+  restarts, and pass a `thread_id` on every request whose lineage must be
+  queryable or deletable.
 - Pass the same agxai runtime used by agent instrumentation when summaries
   should share its identity and provenance graph.
 - Call `prepare()` during startup if code-detection resources must be
