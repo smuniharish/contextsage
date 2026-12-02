@@ -9,9 +9,6 @@ resolution-markers = [
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy'",
 ]
 
-[options]
-resolution-mode = "lowest-direct"
-
 [[package]]
 name = "agxai"
 version = "2.0.1"
