@@ -460,8 +460,12 @@ def test_tool_call_accepts_every_json_scalar():
     copied = call.copy_arguments()
     assert copied == {"values": [arguments]}
     assert json.loads(json.dumps(call.arguments)) == copied
-    assert type(copied["values"][0]["yes"]) is bool
-    assert type(copied["values"][0]["ratio"]) is float
+    values = copied["values"]
+    assert isinstance(values, list)
+    row = values[0]
+    assert isinstance(row, dict)
+    assert type(row["yes"]) is bool
+    assert type(row["ratio"]) is float
 
 
 @pytest.mark.parametrize(
