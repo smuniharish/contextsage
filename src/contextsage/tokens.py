@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 from parsefabric.compression import DEFAULT_TOKENIZER, Tokenizer
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 
     from contextsage.messages import Message
 
-__all__ = ["TokenizerTokenCounter"]
+__all__ = ["TokenizerTokenCounter", "TokenizerTokenCounterConfig"]
 
 
 def _positive(value: object, name: str, *, minimum: int) -> int:
@@ -40,6 +41,33 @@ class _CheckedTokenCounter(TokenCounter):
         return _token_count(await self._counter.count(messages))
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TokenizerTokenCounterConfig:
+    """Configuration of a `TokenizerTokenCounter`.
+
+    Attributes:
+        tokenizer: Counts the tokens of a text. Defaults to parsefabric's
+            approximate tokenizer (one token per four UTF-8 bytes); pass the
+            model's own tokenizer for exact budgets.
+        tokens_per_message: Overhead added for every message.
+        cache_size: Most messages whose counts are cached; 0 disables the
+            cache.
+
+    Raises:
+        ConfigurationError: If a field is invalid.
+    """
+
+    tokenizer: Tokenizer = DEFAULT_TOKENIZER
+    tokens_per_message: int = 3
+    cache_size: int = 4096
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tokenizer, Tokenizer):
+            raise ConfigurationError("tokenizer must be a parsefabric Tokenizer")
+        _positive(self.tokens_per_message, "tokens_per_message", minimum=0)
+        _positive(self.cache_size, "cache_size", minimum=0)
+
+
 class TokenizerTokenCounter(TokenCounter):
     """Counts messages with a parsefabric `parsefabric.compression.Tokenizer`.
 
@@ -49,35 +77,25 @@ class TokenizerTokenCounter(TokenCounter):
     messages.
 
     Args:
-        tokenizer: Counts the tokens of a text. Defaults to parsefabric's
-            approximate tokenizer (one token per four UTF-8 bytes); pass the
-            model's own tokenizer for exact budgets.
-        tokens_per_message: Overhead added for every message.
-        cache_size: Most messages whose counts are cached; 0 disables the
-            cache.
+        config: Tokenizer, per-message overhead and cache size. Defaults to
+            `TokenizerTokenCounterConfig()`.
 
     Raises:
-        ConfigurationError: If an argument is invalid.
+        ConfigurationError: If ``config`` is not a `TokenizerTokenCounterConfig`.
     """
 
-    def __init__(
-        self,
-        tokenizer: Tokenizer = DEFAULT_TOKENIZER,
-        *,
-        tokens_per_message: int = 3,
-        cache_size: int = 4096,
-    ) -> None:
-        if not isinstance(tokenizer, Tokenizer):
-            raise ConfigurationError("tokenizer must be a parsefabric Tokenizer")
-        self._tokenizer = tokenizer
-        self._overhead = _positive(tokens_per_message, "tokens_per_message", minimum=0)
-        self._cache_size = _positive(cache_size, "cache_size", minimum=0)
+    def __init__(self, config: TokenizerTokenCounterConfig | None = None) -> None:
+        if config is None:
+            config = TokenizerTokenCounterConfig()
+        if not isinstance(config, TokenizerTokenCounterConfig):
+            raise ConfigurationError("config must be a contextsage.TokenizerTokenCounterConfig")
+        self._config = config
         self._cache: OrderedDict[str, int] = OrderedDict()
 
     @property
-    def tokenizer(self) -> Tokenizer:
-        """The tokenizer that counts message text."""
-        return self._tokenizer
+    def config(self) -> TokenizerTokenCounterConfig:
+        """The immutable configuration this counter was created with."""
+        return self._config
 
     @staticmethod
     def _text(message: Message) -> str:
@@ -92,15 +110,18 @@ class TokenizerTokenCounter(TokenCounter):
 
     async def _count_one(self, message: Message) -> int:
         text = self._text(message)
-        if self._cache_size == 0:
-            return _token_count(await self._tokenizer.count(text)) + self._overhead
+        tokenizer = self._config.tokenizer
+        overhead = self._config.tokens_per_message
+        limit = self._config.cache_size
+        if limit == 0:
+            return _token_count(await tokenizer.count(text)) + overhead
         cached = self._cache.get(text)
         if cached is not None:
             self._cache.move_to_end(text)
             return cached
-        tokens = _token_count(await self._tokenizer.count(text)) + self._overhead
+        tokens = _token_count(await tokenizer.count(text)) + overhead
         self._cache[text] = tokens
-        if len(self._cache) > self._cache_size:
+        if len(self._cache) > limit:
             self._cache.popitem(last=False)
         return tokens
 

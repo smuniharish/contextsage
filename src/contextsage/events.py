@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from typing import Literal
+from dataclasses import dataclass, field, fields
+from typing import TYPE_CHECKING, Literal
+
+from contextsage._frozen import FrozenDict
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 __all__ = ["RecoveryStatus", "SummarizationEvent", "ValidationStatus"]
 
@@ -85,7 +90,7 @@ class SummarizationEvent:
     compacted_units: int
     must_preserve_units: int
     must_preserve_facts: int
-    content_kinds: dict[str, int] = field(default_factory=dict)
+    content_kinds: Mapping[str, int] = field(default_factory=FrozenDict)
     validation_status: ValidationStatus
     recovery_status: RecoveryStatus
     policy: str
@@ -97,10 +102,15 @@ class SummarizationEvent:
     max_request_tokens: int = 0
     early_stopped: bool = False
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "content_kinds", FrozenDict(self.content_kinds))
+
     def as_dict(self) -> dict[str, object]:
         """Return the event as a JSON-compatible dictionary.
 
         Returns:
-            Every field, with ``content_kinds`` copied.
+            Every field, with ``content_kinds`` as a new plain dictionary.
         """
-        return asdict(self)
+        record = {item.name: getattr(self, item.name) for item in fields(self)}
+        record["content_kinds"] = dict(self.content_kinds)
+        return record

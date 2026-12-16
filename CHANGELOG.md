@@ -12,7 +12,15 @@ features and improvements.
   `summarize(SummarizationRequest) -> SummarizationResult`,
   `lineage(LineageQuery)` and `delete_lineage(LineageDeletion)`.
   `SummarizationResult.changed` reports whether the history was rewritten.
-- Configured the LangChain middleware from `LangChainMiddlewareConfig`.
+- Configured the LangChain middleware from `LangChainMiddlewareConfig`, and
+  `GroupedReduction` and `TokenizerTokenCounter` from the immutable
+  `GroupedReductionConfig` and `TokenizerTokenCounterConfig`.
+- `ToolCall.arguments` and `SummarizationEvent.content_kinds` are immutable
+  copies of the supplied mappings; `ToolCall.copy_arguments()` returns a
+  mutable copy for framework adapters.
+- Summary provenance covers only the content a summary replaces: dependency
+  and other reference context reaches the model but never enters source IDs,
+  source-summary IDs, generation, facts, protected text or lineage.
 - Accepted any agxai `XAIRuntime` directly, so every agxai component
   (provenance stores, providers, capture policies, plugins) is registered
   with agxai's own API.

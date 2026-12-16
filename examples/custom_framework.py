@@ -76,7 +76,7 @@ class ChatDictAdapter(FrameworkAdapter[ChatDict]):
         native: ChatDict = {"role": message.role, "content": message.content, "id": message.id}
         if message.tool_calls:
             native["tool_calls"] = [
-                {"id": call.id, "function": {"name": call.name, "arguments": dict(call.arguments)}}
+                {"id": call.id, "function": {"name": call.name, "arguments": call.copy_arguments()}}
                 for call in message.tool_calls
             ]
         if message.tool_call_id is not None:

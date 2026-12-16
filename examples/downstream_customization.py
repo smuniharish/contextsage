@@ -5,8 +5,8 @@ Run: python examples/downstream_customization.py
 ContextSage is built on two packages, and exposes their extension points
 instead of hiding them:
 
-- parsefabric parses messages and counts tokens. `TokenizerTokenCounter` takes
-  any parsefabric ``Tokenizer``; `ParsingOptions` takes a JSON codec, a code
+- parsefabric parses messages and counts tokens. `TokenizerTokenCounterConfig`
+  takes any parsefabric ``Tokenizer``; `ParsingOptions` takes a JSON codec, a code
   detector, a parser registry, a lifecycle ``ObservabilitySink`` and an
   ``ExecutionBackend``.
 - agxai records summary provenance. Its ``XAIRuntime`` takes the identity in
@@ -51,6 +51,7 @@ from contextsage import (
     ReductionConfig,
     SummarizationRequest,
     TokenizerTokenCounter,
+    TokenizerTokenCounterConfig,
     ToolCall,
 )
 
@@ -169,8 +170,12 @@ async def main() -> None:
                 budget=BudgetConfig(
                     target=DEMO_BUDGET,
                     summary=DEMO_BUDGET,
-                    target_counter=TokenizerTokenCounter(WordTokenizer(), tokens_per_message=1),
-                    summary_counter=TokenizerTokenCounter(WordTokenizer(), tokens_per_message=1),
+                    target_counter=TokenizerTokenCounter(
+                        TokenizerTokenCounterConfig(tokenizer=WordTokenizer(), tokens_per_message=1)
+                    ),
+                    summary_counter=TokenizerTokenCounter(
+                        TokenizerTokenCounterConfig(tokenizer=WordTokenizer(), tokens_per_message=1)
+                    ),
                 ),
                 reduction=ReductionConfig(trigger=("messages", 5), keep=("messages", 2)),
                 analysis=AnalysisConfig(

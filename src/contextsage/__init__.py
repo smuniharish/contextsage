@@ -41,6 +41,7 @@ from contextsage.policies import BalancedPolicy, MaximumCompressionPolicy, Maxim
 from contextsage.reduction import (
     GroupAssignment,
     GroupedReduction,
+    GroupedReductionConfig,
     GroupingPolicy,
     HierarchicalReduction,
     MessageGrouping,
@@ -52,7 +53,7 @@ from contextsage.reduction import (
     SourceRange,
 )
 from contextsage.sinks import CompositeEventSink, LoggingEventSink, OpenTelemetryEventSink
-from contextsage.tokens import TokenizerTokenCounter
+from contextsage.tokens import TokenizerTokenCounter, TokenizerTokenCounterConfig
 
 try:
     __version__ = version("contextsage")
@@ -78,6 +79,7 @@ __all__ = [
     "FrameworkAdapter",
     "GroupAssignment",
     "GroupedReduction",
+    "GroupedReductionConfig",
     "GroupingPolicy",
     "HierarchicalReduction",
     "JSONCompaction",
@@ -109,6 +111,7 @@ __all__ = [
     "SummaryLineage",
     "TokenCounter",
     "TokenizerTokenCounter",
+    "TokenizerTokenCounterConfig",
     "ToolCall",
     "ValidationStatus",
     "__version__",

@@ -21,6 +21,7 @@ from contextsage import (
     ReductionError,
     SummarizationRequest,
     TokenizerTokenCounter,
+    TokenizerTokenCounterConfig,
 )
 from contextsage._pipeline.decomposition import _classify
 from contextsage._pipeline.lineage import summary_message
@@ -31,7 +32,7 @@ from tests.support.builders import FakeModel, assistant, incident_history, tool,
 if TYPE_CHECKING:
     from parsefabric import ParseRequest, ParseResult
 
-COUNTER = TokenizerTokenCounter(tokens_per_message=0)
+COUNTER = TokenizerTokenCounter(TokenizerTokenCounterConfig(tokens_per_message=0))
 
 
 def test_transcript_marks_names_tool_calls_and_summaries():

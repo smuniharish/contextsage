@@ -99,13 +99,14 @@ Protect only what is needed and perform domain-specific validation.
 Assign groups explicitly; ContextSage does not infer task membership:
 
 ```python
-from contextsage import GroupedReduction, Message
+from contextsage import GroupedReduction, GroupedReductionConfig, Message
 
 messages = [
     Message("user", "Review the order.", group_id="orders"),
     Message("user", "Check the invoice.", group_id="billing"),
 ]
-strategy = GroupedReduction(dependencies={"billing": ["orders"]})
+config = GroupedReductionConfig(dependencies={"billing": ["orders"]})
+strategy = GroupedReduction(config)
 ```
 
 Pass `strategy` as `ReductionConfig(strategy=...)`. By default, `MessageGrouping` uses
@@ -113,10 +114,13 @@ Pass `strategy` as `ReductionConfig(strategy=...)`. By default, `MessageGrouping
 `GroupingPolicy` can assign ranges instead. Unassigned content is retained.
 Prior context from the same group is carried; `dependencies` identifies
 additional prior group context. Future content is not supplied to an earlier
-timeline run.
+timeline run. Dependency context is shown to the summarization model only: it
+never appears in a group summary's source IDs, source-summary IDs, generation,
+facts or lineage, so each group's ancestry stays its own.
 
-`GroupedReduction(inner=HierarchicalReduction())` uses hierarchical reduction
-within groups. `order="grouped"` explicitly opts into group-oriented assembly,
+`GroupedReduction(GroupedReductionConfig(inner=HierarchicalReduction()))` uses
+hierarchical reduction within groups. `GroupedReductionConfig(order="grouped")`
+explicitly opts into group-oriented assembly,
 which can reorder noncontiguous runs; use it only if the application can
 tolerate that change in chronology.
 

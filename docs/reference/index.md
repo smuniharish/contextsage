@@ -247,16 +247,29 @@ Return a copy with new ``content``, keeping protected spans intact.
 class ToolCall:
     id: str
     name: str
-    arguments: Mapping[str, object] = field(default_factory=dict)
+    arguments: Mapping[str, object] = field(default_factory=FrozenDict)
 ```
 
 One tool invocation requested by an assistant message.
+
+The arguments are copied on construction and stored read-only: nested
+mappings become read-only dictionaries and lists become tuples, so the
+call cannot change after it is created. Use `copy_arguments` for a
+mutable copy to hand to a framework.
 
 **Attributes**
 
 - `id`: Identifier that the matching tool result refers to.
 - `name`: Tool name.
 - `arguments`: JSON-compatible tool arguments.
+
+#### `ToolCall.copy_arguments` { #contextsage.ToolCall.copy_arguments }
+
+```python
+def copy_arguments(self) -> dict[str, object]: ...
+```
+
+Return a mutable, JSON-compatible deep copy of the arguments.
 
 ### `Fact` { #contextsage.Fact }
 
@@ -529,19 +542,43 @@ Summarize chunks, then recursively merge adjacent summaries.
 
 ```python
 class GroupedReduction(ReductionStrategy):
-    def __init__(
-        self,
-        grouping: GroupingPolicy | None = None,
-        *,
-        inner: SequentialReduction | HierarchicalReduction | None = None,
-        order: GroupOrder = "timeline",
-        dependencies: Mapping[str, Sequence[str]] | None = None,
-    ) -> None: ...
+    def __init__(self, config: GroupedReductionConfig | None = None) -> None: ...
 ```
 
 Reduce explicit groups without inferring topic membership.
 
 **Arguments**
+
+- `config`: Grouping, inner strategy, order and dependencies. Defaults to
+  `GroupedReductionConfig()`.
+
+**Raises**
+
+- `ConfigurationError`: If ``config`` is not a `GroupedReductionConfig`.
+
+#### `GroupedReduction.config` { #contextsage.GroupedReduction.config }
+
+```python
+@property
+def config(self) -> GroupedReductionConfig: ...
+```
+
+The immutable configuration this strategy was created with.
+
+### `GroupedReductionConfig` { #contextsage.GroupedReductionConfig }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GroupedReductionConfig:
+    grouping: GroupingPolicy = field(default_factory=MessageGrouping)
+    inner: SequentialReduction | HierarchicalReduction = field(default_factory=SequentialReduction)
+    order: GroupOrder = "timeline"
+    dependencies: Mapping[str, Sequence[str]] = field(default_factory=dict)
+```
+
+Configuration of a `GroupedReduction`.
+
+**Attributes**
 
 - `grouping`: Assigns groups. Defaults to `MessageGrouping`.
 - `inner`: Sequential or hierarchical reduction within each group. The
@@ -550,11 +587,13 @@ Reduce explicit groups without inferring topic membership.
   consolidating noncontiguous runs by group.
 - `dependencies`: Additional prior groups to provide as reference context
   for each group. Prior context from the same group is always carried.
-  Future content is never supplied to an earlier timeline run.
+  Future content is never supplied to an earlier timeline run. Stored
+  as a read-only mapping of de-duplicated tuples.
 
 **Raises**
 
-- `ConfigurationError`: If the grouping, inner strategy or order is invalid.
+- `ConfigurationError`: If the grouping, inner strategy, order or
+  dependencies are invalid.
 
 ## Extension ABCs
 
@@ -1021,7 +1060,7 @@ class SummarizationEvent:
     compacted_units: int
     must_preserve_units: int
     must_preserve_facts: int
-    content_kinds: dict[str, int] = field(default_factory=dict)
+    content_kinds: Mapping[str, int] = field(default_factory=FrozenDict)
     validation_status: ValidationStatus
     recovery_status: RecoveryStatus
     policy: str
@@ -1088,7 +1127,7 @@ Return the event as a JSON-compatible dictionary.
 
 **Returns**
 
-Every field, with ``content_kinds`` copied.
+Every field, with ``content_kinds`` as a new plain dictionary.
 
 ### `ValidationStatus` { #contextsage.ValidationStatus }
 
@@ -1160,13 +1199,7 @@ Compact aggressively; long JSON lists of compressible content are sampled.
 
 ```python
 class TokenizerTokenCounter(TokenCounter):
-    def __init__(
-        self,
-        tokenizer: Tokenizer = DEFAULT_TOKENIZER,
-        *,
-        tokens_per_message: int = 3,
-        cache_size: int = 4096,
-    ) -> None: ...
+    def __init__(self, config: TokenizerTokenCounterConfig | None = None) -> None: ...
 ```
 
 Counts messages with a parsefabric `parsefabric.compression.Tokenizer`.
@@ -1178,6 +1211,36 @@ messages.
 
 **Arguments**
 
+- `config`: Tokenizer, per-message overhead and cache size. Defaults to
+  `TokenizerTokenCounterConfig()`.
+
+**Raises**
+
+- `ConfigurationError`: If ``config`` is not a `TokenizerTokenCounterConfig`.
+
+#### `TokenizerTokenCounter.config` { #contextsage.TokenizerTokenCounter.config }
+
+```python
+@property
+def config(self) -> TokenizerTokenCounterConfig: ...
+```
+
+The immutable configuration this counter was created with.
+
+### `TokenizerTokenCounterConfig` { #contextsage.TokenizerTokenCounterConfig }
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TokenizerTokenCounterConfig:
+    tokenizer: Tokenizer = DEFAULT_TOKENIZER
+    tokens_per_message: int = 3
+    cache_size: int = 4096
+```
+
+Configuration of a `TokenizerTokenCounter`.
+
+**Attributes**
+
 - `tokenizer`: Counts the tokens of a text. Defaults to parsefabric's
   approximate tokenizer (one token per four UTF-8 bytes); pass the
   model's own tokenizer for exact budgets.
@@ -1187,16 +1250,7 @@ messages.
 
 **Raises**
 
-- `ConfigurationError`: If an argument is invalid.
-
-#### `TokenizerTokenCounter.tokenizer` { #contextsage.TokenizerTokenCounter.tokenizer }
-
-```python
-@property
-def tokenizer(self) -> Tokenizer: ...
-```
-
-The tokenizer that counts message text.
+- `ConfigurationError`: If a field is invalid.
 
 ### `LoggingEventSink` { #contextsage.LoggingEventSink }
 

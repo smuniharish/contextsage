@@ -104,7 +104,7 @@ replacement history and `result.event` is a content-free
 | --- | --- |
 | Trigger | `ReductionConfig(trigger=...)`: `("tokens", n)`, `("messages", n)`, a conjunction mapping, or a list of alternatives |
 | Model budgets | `BudgetConfig(target=..., summary=..., target_counter=..., summary_counter=...)` with `ModelBudget` |
-| Overflow strategy | `ReductionConfig(strategy=...)`: `SequentialReduction`, `HierarchicalReduction`, or `GroupedReduction` |
+| Overflow strategy | `ReductionConfig(strategy=...)`: `SequentialReduction`, `HierarchicalReduction`, or `GroupedReduction(GroupedReductionConfig(...))` |
 | Bound model work | `max_model_calls`, `max_concurrency`, and optionally `max_chunk_tokens` on `ReductionConfig` |
 | Keep recent context | `ReductionConfig(keep=...)`: message count, token count, or context-window fraction; explicit keep is hard unless `adaptive_keep=True` |
 | Protect exact text | `ProtectedSpan` or `protected_texts`, including across lineage |
@@ -112,7 +112,7 @@ replacement history and `result.event` is a content-free
 | Preserve domain identifiers | `AnalysisConfig(identifier_patterns=[*DEFAULT_IDENTIFIER_PATTERNS, ...])` |
 | Change content parsing | `AnalysisConfig(parsing=ParsingOptions(...))` and parsefabric extension points |
 | Change preservation behavior | `AnalysisConfig(policy=...)`: a built-in policy or `PreservationPolicy` ABC |
-| Count model tokens | `TokenCounter` ABC or parsefabric `Tokenizer` through `TokenizerTokenCounter` |
+| Count model tokens | `TokenCounter` ABC or parsefabric `Tokenizer` through `TokenizerTokenCounter(TokenizerTokenCounterConfig(tokenizer=...))` |
 | Export events | `ContextSageConfig(sink=...)`: `EventSink`, `CompositeEventSink`, or `OpenTelemetryEventSink` |
 | Persist lineage | Register an agxai `ProvenanceStore` on an `XAIRuntime` passed as `ContextSageConfig(runtime=...)` |
 

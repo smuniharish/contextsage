@@ -121,7 +121,7 @@ class LangChainAdapter(FrameworkAdapter[BaseMessage]):
         tool_calls: tuple[ToolCall, ...] = ()
         if isinstance(native, AIMessage):
             tool_calls = tuple(
-                ToolCall(call.get("id") or "", call["name"], dict(call["args"]))
+                ToolCall(call.get("id") or "", call["name"], call["args"])
                 for call in native.tool_calls
             )
         group_id = kwargs.get(GROUP_KEY)
@@ -228,7 +228,7 @@ def _new_message(message: Message) -> BaseMessage:
                     {
                         "id": call.id,
                         "name": call.name,
-                        "args": dict(call.arguments),
+                        "args": call.copy_arguments(),
                         "type": "tool_call",
                     }
                     for call in message.tool_calls

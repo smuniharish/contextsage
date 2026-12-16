@@ -53,6 +53,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "SequentialReduction",
             "HierarchicalReduction",
             "GroupedReduction",
+            "GroupedReductionConfig",
         ),
     ),
     (
@@ -95,6 +96,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "MaximumPreservationPolicy",
             "MaximumCompressionPolicy",
             "TokenizerTokenCounter",
+            "TokenizerTokenCounterConfig",
             "LoggingEventSink",
             "CompositeEventSink",
             "OpenTelemetryEventSink",

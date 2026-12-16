@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Literal, get_args
+from typing import Literal, cast, get_args
 
+from contextsage._frozen import FrozenDict, freeze, thaw
 from contextsage.errors import ConfigurationError
 
 __all__ = ["Fact", "Message", "ProtectedSpan", "Role", "SummaryLineage", "ToolCall"]
@@ -25,6 +26,11 @@ _ROLES = frozenset(get_args(Role.__value__))
 class ToolCall:
     """One tool invocation requested by an assistant message.
 
+    The arguments are copied on construction and stored read-only: nested
+    mappings become read-only dictionaries and lists become tuples, so the
+    call cannot change after it is created. Use `copy_arguments` for a
+    mutable copy to hand to a framework.
+
     Attributes:
         id: Identifier that the matching tool result refers to.
         name: Tool name.
@@ -33,13 +39,18 @@ class ToolCall:
 
     id: str
     name: str
-    arguments: Mapping[str, object] = field(default_factory=dict)
+    arguments: Mapping[str, object] = field(default_factory=FrozenDict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not isinstance(self.name, str):
             raise ConfigurationError("tool call id and name must be strings")
         if not isinstance(self.arguments, Mapping):
             raise ConfigurationError("tool call arguments must be a mapping")
+        object.__setattr__(self, "arguments", freeze(self.arguments))
+
+    def copy_arguments(self) -> dict[str, object]:
+        """Return a mutable, JSON-compatible deep copy of the arguments."""
+        return cast("dict[str, object]", thaw(self.arguments))
 
 
 @dataclass(frozen=True, slots=True)

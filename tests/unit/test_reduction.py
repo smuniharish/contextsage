@@ -22,6 +22,7 @@ from contextsage.messages import Message, ProtectedSpan, ToolCall
 from contextsage.reduction import (
     GroupAssignment,
     GroupedReduction,
+    GroupedReductionConfig,
     GroupingPolicy,
     HierarchicalReduction,
     ModelBudget,
@@ -186,9 +187,9 @@ async def test_grouped_can_explicitly_consolidate_interleaved_tasks():
         Message("user", f"{group}{index} " + "x" * 150, group_id=group)
         for index, group in enumerate(("A", "B", "A"))
     ]
-    result = await runner(messages, target=100, strategy=GroupedReduction(order="grouped")).run(
-        force=False
-    )
+    result = await runner(
+        messages, target=100, strategy=GroupedReduction(GroupedReductionConfig(order="grouped"))
+    ).run(force=False)
     assert [message.group_id for message in result.messages] == ["A", "B"]
     assert await Characters().count(result.messages) <= 100
 
@@ -206,7 +207,10 @@ class OverlappingGroups(GroupingPolicy):
 
 async def test_group_assignments_must_not_overlap():
     with pytest.raises(ConfigurationError, match="overlap"):
-        await runner(history(), strategy=GroupedReduction(OverlappingGroups())).run(force=False)
+        await runner(
+            history(),
+            strategy=GroupedReduction(GroupedReductionConfig(grouping=OverlappingGroups())),
+        ).run(force=False)
 
 
 async def test_hard_keep_is_not_silently_removed():

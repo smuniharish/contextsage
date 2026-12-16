@@ -29,11 +29,11 @@ need; do not add a parallel extension interface.
 | --- | --- |
 | Adapt messages from Agno, CrewAI or an in-house loop | `FrameworkAdapter[NativeT]` |
 | Generate summaries | parsefabric `LanguageModel` passed as `ContextSageConfig(model=...)` |
-| Count tokens | ContextSage `TokenCounter`, or parsefabric `Tokenizer` with `TokenizerTokenCounter`, in `BudgetConfig` |
+| Count tokens | ContextSage `TokenCounter`, or parsefabric `Tokenizer` in `TokenizerTokenCounterConfig` for `TokenizerTokenCounter`, in `BudgetConfig` |
 | Change content recognition | parsefabric `Pattern`, `Parser`, `JSONCodec`, `CodeDetector` and `ParsingOptions` in `AnalysisConfig` |
 | Change parsing execution or lifecycle telemetry | parsefabric `ExecutionBackend` or `ObservabilitySink` in `ParsingOptions` |
 | Change importance and JSON compaction | ContextSage `PreservationPolicy` in `AnalysisConfig` |
-| Assign task or source groups | ContextSage `GroupingPolicy` with `GroupedReduction` |
+| Assign task or source groups | ContextSage `GroupingPolicy` in `GroupedReductionConfig(grouping=...)` for `GroupedReduction`; dependency groups are model context only and never enter lineage |
 | Plan custom bounded reduction | ContextSage `ReductionStrategy` and `ReductionPlan` in `ReductionConfig` |
 | Export summary events | ContextSage `EventSink` in `ContextSageConfig` |
 | Persist summary lineage | agxai `ProvenanceStore`, registered on the `XAIRuntime` passed as `ContextSageConfig(runtime=...)` |
@@ -54,7 +54,8 @@ demonstrates implementations.
 3. For a `FrameworkAdapter`, preserve native messages when unchanged and
    round-trip summary `lineage`, group IDs and protected spans through
    framework metadata or checkpoint state. Metadata changes require an update
-   even when content is unchanged.
+   even when content is unchanged. `ToolCall.arguments` is read-only; use
+   `ToolCall.copy_arguments()` when the framework needs a mutable dict.
 4. For a custom store, implement agxai's `ProvenanceStore` ABC and follow its
    store contract; its `get`, `parents` and `children` take a `RecordLookup`.
    Register it with `runtime.register(store)`

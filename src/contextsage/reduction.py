@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, override
 
@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 __all__ = [
     "GroupAssignment",
     "GroupedReduction",
+    "GroupedReductionConfig",
     "GroupingPolicy",
     "HierarchicalReduction",
     "MessageGrouping",
@@ -242,10 +243,11 @@ class HierarchicalReduction(ReductionStrategy):
         return ReductionPlan(merges or tuple(groups), concurrent=True)
 
 
-class GroupedReduction(ReductionStrategy):
-    """Reduce explicit groups without inferring topic membership.
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GroupedReductionConfig:
+    """Configuration of a `GroupedReduction`.
 
-    Args:
+    Attributes:
         grouping: Assigns groups. Defaults to `MessageGrouping`.
         inner: Sequential or hierarchical reduction within each group. The
             default is `SequentialReduction`.
@@ -253,66 +255,87 @@ class GroupedReduction(ReductionStrategy):
             consolidating noncontiguous runs by group.
         dependencies: Additional prior groups to provide as reference context
             for each group. Prior context from the same group is always carried.
-            Future content is never supplied to an earlier timeline run.
+            Future content is never supplied to an earlier timeline run. Stored
+            as a read-only mapping of de-duplicated tuples.
 
     Raises:
-        ConfigurationError: If the grouping, inner strategy or order is invalid.
+        ConfigurationError: If the grouping, inner strategy, order or
+            dependencies are invalid.
     """
 
-    def __init__(
-        self,
-        grouping: GroupingPolicy | None = None,
-        *,
-        inner: SequentialReduction | HierarchicalReduction | None = None,
-        order: GroupOrder = "timeline",
-        dependencies: Mapping[str, Sequence[str]] | None = None,
-    ) -> None:
-        if grouping is not None and not isinstance(grouping, GroupingPolicy):
+    grouping: GroupingPolicy = field(default_factory=MessageGrouping)
+    inner: SequentialReduction | HierarchicalReduction = field(default_factory=SequentialReduction)
+    order: GroupOrder = "timeline"
+    dependencies: Mapping[str, Sequence[str]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.grouping, GroupingPolicy):
             raise ConfigurationError("grouping must be a GroupingPolicy")
-        if inner is not None and not isinstance(
-            inner, (SequentialReduction, HierarchicalReduction)
-        ):
+        if not isinstance(self.inner, (SequentialReduction, HierarchicalReduction)):
             raise ConfigurationError("grouped inner must be sequential or hierarchical")
-        if order not in ("timeline", "grouped"):
+        if self.order not in ("timeline", "grouped"):
             raise ConfigurationError("group order must be 'timeline' or 'grouped'")
-        if dependencies is not None and (
-            not isinstance(dependencies, Mapping)
-            or any(
-                not isinstance(key, str)
-                or not key.strip()
-                or isinstance(values, (str, bytes))
-                or not isinstance(values, Sequence)
-                or any(not isinstance(value, str) or not value.strip() for value in values)
-                for key, values in dependencies.items()
-            )
+        if not isinstance(self.dependencies, Mapping) or any(
+            not isinstance(key, str)
+            or not key.strip()
+            or isinstance(values, (str, bytes))
+            or not isinstance(values, Sequence)
+            or any(not isinstance(value, str) or not value.strip() for value in values)
+            for key, values in self.dependencies.items()
         ):
             raise ConfigurationError("group dependencies must map group names to group sequences")
-        self.grouping = grouping if grouping is not None else MessageGrouping()
-        self.inner = inner if inner is not None else SequentialReduction()
-        self.order = order
-        self.dependencies = MappingProxyType(
-            {key: tuple(dict.fromkeys(values)) for key, values in (dependencies or {}).items()}
+        object.__setattr__(
+            self,
+            "dependencies",
+            MappingProxyType(
+                {key: tuple(dict.fromkeys(values)) for key, values in self.dependencies.items()}
+            ),
         )
+
+
+class GroupedReduction(ReductionStrategy):
+    """Reduce explicit groups without inferring topic membership.
+
+    Args:
+        config: Grouping, inner strategy, order and dependencies. Defaults to
+            `GroupedReductionConfig()`.
+
+    Raises:
+        ConfigurationError: If ``config`` is not a `GroupedReductionConfig`.
+    """
+
+    def __init__(self, config: GroupedReductionConfig | None = None) -> None:
+        if config is None:
+            config = GroupedReductionConfig()
+        if not isinstance(config, GroupedReductionConfig):
+            raise ConfigurationError("config must be a contextsage.GroupedReductionConfig")
+        self._config = config
+
+    @property
+    def config(self) -> GroupedReductionConfig:
+        """The immutable configuration this strategy was created with."""
+        return self._config
 
     @override
     async def plan(self, chunks: Sequence[ReductionChunk]) -> ReductionPlan:
+        order = self._config.order
         groups: dict[tuple[str | None, int], list[int]] = {}
         for index, chunk in enumerate(chunks):
             if chunk.locked:
                 continue
-            key = (chunk.group_id, chunk.run if self.order == "timeline" else chunk.barrier)
+            key = (chunk.group_id, chunk.run if order == "timeline" else chunk.barrier)
             groups.setdefault(key, []).append(index)
         planned: list[tuple[int, ...]] = []
         for indexes in groups.values():
             candidates = [
                 (
                     replace(chunks[index], run=chunks[index].barrier)
-                    if self.order == "grouped"
+                    if order == "grouped"
                     else chunks[index]
                 )
                 for index in indexes
             ]
-            inner = await self.inner.plan(candidates)
+            inner = await self._config.inner.plan(candidates)
             planned.extend(tuple(indexes[index] for index in group) for group in inner.groups)
         # Lone summaries are rewritten only when no group has new content or merges left.
         productive = tuple(

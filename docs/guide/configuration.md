@@ -110,7 +110,8 @@ exact text and grouping.
 ## Token counting and preservation
 
 Implement `TokenCounter` for model-specific counting. `TokenizerTokenCounter`
-accepts a parsefabric `Tokenizer`. Choose a built-in `PreservationPolicy` for
+takes a `TokenizerTokenCounterConfig` with a parsefabric `Tokenizer`, the
+per-message overhead and the count-cache size. Choose a built-in `PreservationPolicy` for
 `AnalysisConfig(policy=...)` or implement the `PreservationPolicy` ABC.
 
 `AnalysisConfig.identifier_patterns` replaces the default compiled regular

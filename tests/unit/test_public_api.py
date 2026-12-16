@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import copy
+import json
 import logging
+import pickle
+from dataclasses import FrozenInstanceError
 from types import MappingProxyType
 from typing import override
 
@@ -18,6 +22,9 @@ from contextsage import (
     EventSink,
     Fact,
     FrameworkAdapter,
+    GroupedReduction,
+    GroupedReductionConfig,
+    HierarchicalReduction,
     JSONCompaction,
     LineageDeletion,
     LineageQuery,
@@ -25,14 +32,17 @@ from contextsage import (
     MaximumCompressionPolicy,
     MaximumPreservationPolicy,
     Message,
+    MessageGrouping,
     OpenTelemetryEventSink,
     PreservationPolicy,
     PreservationThresholds,
     ReductionConfig,
+    SequentialReduction,
     SummarizationEvent,
     SummarizationRequest,
     SummaryLineage,
     TokenizerTokenCounter,
+    TokenizerTokenCounterConfig,
     ToolCall,
 )
 from contextsage.sinks import deliver
@@ -242,7 +252,7 @@ def test_framework_adapters_convert_whole_histories():
 
 
 async def test_token_counter_counts_content_names_and_tool_calls():
-    counter = TokenizerTokenCounter(tokens_per_message=0)
+    counter = TokenizerTokenCounter(TokenizerTokenCounterConfig(tokens_per_message=0))
     plain = await counter.count([Message("assistant", "abcd")])
     called = await counter.count(
         [Message("assistant", "abcd", name="agent", tool_calls=(ToolCall("c", "t", {"q": 1}),))]
@@ -250,7 +260,7 @@ async def test_token_counter_counts_content_names_and_tool_calls():
     assert plain == 1
     assert called > plain
     assert await counter.count([]) == 0
-    assert counter.tokenizer is not None
+    assert counter.config.tokenizer is not None
 
 
 async def test_token_counter_cache_is_bounded_and_optional():
@@ -264,12 +274,14 @@ async def test_token_counter_cache_is_bounded_and_optional():
             return len(text)
 
     tokenizer = Counting()
-    counter = TokenizerTokenCounter(tokenizer, tokens_per_message=1, cache_size=1)
+    counter = TokenizerTokenCounter(
+        TokenizerTokenCounterConfig(tokenizer=tokenizer, tokens_per_message=1, cache_size=1)
+    )
     messages = [Message("user", "ab"), Message("user", "abc")]
     assert await counter.count(messages) == 7
     assert await counter.count(messages[1:]) == 4
     assert tokenizer.calls == 2
-    uncached = TokenizerTokenCounter(tokenizer, cache_size=0)
+    uncached = TokenizerTokenCounter(TokenizerTokenCounterConfig(tokenizer=tokenizer, cache_size=0))
     await uncached.count(messages[:1])
     await uncached.count(messages[:1])
     assert tokenizer.calls == 4
@@ -285,7 +297,7 @@ async def test_token_counter_cache_is_bounded_and_optional():
 )
 def test_token_counter_rejects_invalid_arguments(arguments, message):
     with pytest.raises(ConfigurationError, match=message):
-        TokenizerTokenCounter(**arguments)
+        TokenizerTokenCounterConfig(**arguments)
 
 
 async def test_logging_sink_writes_one_structured_record(caplog):
@@ -361,3 +373,98 @@ def test_events_are_content_free_dictionaries():
     record = event().as_dict()
     assert record["content_kinds"] == {"json": 1}
     assert record["policy"] == "BalancedPolicy"
+
+
+def test_tool_call_arguments_are_copied_and_read_only():
+    source: dict[str, object] = {"q": 1, "filters": {"tags": ["a", "b"]}}
+    call = ToolCall("c", "search", source)
+    source["q"] = 2
+    source["filters"]["tags"].append("c")  # type: ignore[index, union-attr]
+    assert call.arguments == {"q": 1, "filters": {"tags": ("a", "b")}}
+    with pytest.raises(TypeError, match="immutable"):
+        call.arguments["q"] = 3  # type: ignore[index]
+    with pytest.raises(TypeError, match="immutable"):
+        call.arguments["filters"]["extra"] = 1  # type: ignore[index]
+    with pytest.raises(TypeError, match="immutable"):
+        call.arguments.update(q=4)  # type: ignore[attr-defined]
+    with pytest.raises(FrozenInstanceError):
+        call.arguments = {}  # type: ignore[misc]
+    assert json.dumps(call.arguments) == '{"q": 1, "filters": {"tags": ["a", "b"]}}'
+    assert repr(call.arguments) == "{'q': 1, 'filters': {'tags': ('a', 'b')}}"
+
+
+def test_tool_call_copies_are_mutable_and_values_round_trip():
+    call = ToolCall("c", "search", {"filters": {"tags": ["a"]}})
+    mutable = call.copy_arguments()
+    mutable["filters"]["tags"].append("b")  # type: ignore[index, union-attr]
+    assert mutable == {"filters": {"tags": ["a", "b"]}}
+    assert type(mutable["filters"]) is dict
+    assert call.arguments == {"filters": {"tags": ("a",)}}
+    assert pickle.loads(pickle.dumps(call)) == call  # noqa: S301 - round-trips a local value
+    assert copy.deepcopy(call) == call
+    assert hash(Message("assistant", "", tool_calls=(call,))) == hash(
+        Message(
+            "assistant", "", tool_calls=(ToolCall("c", "search", {"filters": {"tags": ["a"]}}),)
+        )
+    )
+
+
+def test_event_content_kinds_are_copied_and_read_only():
+    kinds = {"json": 1}
+    recorded = event(content_kinds=kinds)
+    kinds["log"] = 2
+    assert recorded.content_kinds == {"json": 1}
+    with pytest.raises(TypeError, match="immutable"):
+        recorded.content_kinds["log"] = 2  # type: ignore[index]
+    record = recorded.as_dict()
+    assert type(record["content_kinds"]) is dict
+    record["content_kinds"]["log"] = 2  # type: ignore[index]
+    assert recorded.content_kinds == {"json": 1}
+    assert json.loads(json.dumps(recorded.as_dict()))["content_kinds"] == {"json": 1}
+
+
+def test_grouped_reduction_configuration_is_immutable():
+    dependencies = {"B": ["A", "A"]}
+    config = GroupedReductionConfig(dependencies=dependencies, order="grouped")
+    strategy = GroupedReduction(config)
+    dependencies["B"].append("C")
+    dependencies["C"] = ["A"]
+    assert strategy.config is config
+    assert dict(strategy.config.dependencies) == {"B": ("A",)}
+    with pytest.raises(TypeError):
+        strategy.config.dependencies["C"] = ("A",)  # type: ignore[index]
+    with pytest.raises(FrozenInstanceError):
+        config.order = "timeline"  # type: ignore[misc]
+    with pytest.raises(AttributeError):
+        strategy.config = GroupedReductionConfig()  # type: ignore[misc]
+    default = GroupedReduction().config
+    assert isinstance(default.grouping, MessageGrouping)
+    assert isinstance(default.inner, SequentialReduction)
+    assert default.order == "timeline"
+    assert dict(default.dependencies) == {}
+    assert isinstance(
+        GroupedReduction(GroupedReductionConfig(inner=HierarchicalReduction())).config.inner,
+        HierarchicalReduction,
+    )
+    with pytest.raises(ConfigurationError, match="GroupedReductionConfig"):
+        GroupedReduction({"order": "grouped"})  # type: ignore[arg-type]
+
+
+def test_token_counter_configuration_is_immutable():
+    config = TokenizerTokenCounterConfig(tokens_per_message=1)
+    counter = TokenizerTokenCounter(config)
+    assert counter.config is config
+    assert TokenizerTokenCounter().config == TokenizerTokenCounterConfig()
+    with pytest.raises(FrozenInstanceError):
+        config.cache_size = 0  # type: ignore[misc]
+    with pytest.raises(ConfigurationError, match="TokenizerTokenCounterConfig"):
+        TokenizerTokenCounter(object())  # type: ignore[arg-type]
+
+
+def test_reduction_trigger_mappings_are_copied_for_every_sequence_type():
+    source = {"tokens": 100}
+    config = ReductionConfig(trigger=(source, ("messages", 5)))
+    source["tokens"] = 1
+    first = config.trigger[0]  # type: ignore[index]
+    assert first == {"tokens": 100}
+    assert isinstance(first, MappingProxyType)

@@ -4,6 +4,9 @@ Each summary has an ID, a generation number, source-summary IDs and the facts
 and exact protected text that later summaries must retain. `Message.lineage`
 carries this information with the message, so it remains available when agent
 state is checkpointed. Treat lineage and checkpoints as sensitive content.
+Lineage describes only the content a summary replaces: context supplied to the
+model as a reference, such as grouped-reduction dependencies, is never
+recorded as an ancestor.
 
 <figure class="diagram" markdown="span">
   ![Messages and earlier summaries link to each new summary, so lineage queries can walk from later summaries back to original messages.](../assets/diagrams/provenance.png){ width="720" }

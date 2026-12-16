@@ -107,7 +107,7 @@ class ReductionConfig:
     def __post_init__(self) -> None:
         if isinstance(self.trigger, Mapping):
             object.__setattr__(self, "trigger", MappingProxyType(dict(self.trigger)))
-        elif isinstance(self.trigger, list):
+        elif isinstance(self.trigger, (list, tuple)):
             object.__setattr__(
                 self,
                 "trigger",

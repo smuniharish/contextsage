@@ -16,6 +16,7 @@ from contextsage import (
     Fact,
     GroupAssignment,
     GroupedReduction,
+    GroupedReductionConfig,
     GroupingPolicy,
     HierarchicalReduction,
     Message,
@@ -166,7 +167,10 @@ async def test_custom_plan_cannot_cross_or_rewrite_a_locked_anchor():
 )
 async def test_group_assignment_errors_are_actionable(value):
     with pytest.raises(ConfigurationError):
-        await runner(history(), strategy=GroupedReduction(Assignments(value))).run(force=False)
+        await runner(
+            history(),
+            strategy=GroupedReduction(GroupedReductionConfig(grouping=Assignments(value))),
+        ).run(force=False)
 
 
 @pytest.mark.parametrize(
@@ -183,14 +187,14 @@ async def test_group_assignment_errors_are_actionable(value):
 )
 def test_grouped_configuration_is_validated(kwargs):
     with pytest.raises(ConfigurationError):
-        GroupedReduction(**kwargs)
+        GroupedReductionConfig(**kwargs)
 
 
 async def test_dependencies_must_name_assigned_groups():
     with pytest.raises(ConfigurationError, match="unassigned"):
         await runner(
             [Message("user", "x" * 1000, group_id="A")],
-            strategy=GroupedReduction(dependencies={"A": ("unknown",)}),
+            strategy=GroupedReduction(GroupedReductionConfig(dependencies={"A": ("unknown",)})),
         ).run(force=False)
 
 
@@ -201,7 +205,7 @@ async def test_grouped_carries_prior_context_without_sending_future_context():
         Message("user", "MIDDLE " + "y" * 400, group_id="B"),
         Message("user", "FUTURE " + "z" * 400, group_id="A"),
     ]
-    strategy = GroupedReduction(dependencies={"B": ("A",)})
+    strategy = GroupedReduction(GroupedReductionConfig(dependencies={"B": ("A",)}))
     await runner(messages, target=150, summary=1500, strategy=strategy, model=model).run(
         force=False
     )
@@ -217,7 +221,9 @@ async def test_grouped_carries_prior_context_without_sending_future_context():
 async def test_range_assignments_preserve_unassigned_content_and_empty_messages():
     messages = [Message("user", "A" * 100 + "B" * 100 + "C" * 100), Message("user", "")]
     grouping = Assignments([GroupAssignment(0, "A", 100, 200), GroupAssignment(1, "B")])
-    work = runner(messages, strategy=GroupedReduction(grouping), target=150)
+    work = runner(
+        messages, strategy=GroupedReduction(GroupedReductionConfig(grouping=grouping)), target=150
+    )
     assigned = await work._assignments()
     assert assigned[0] == [(0, 100, None), (100, 200, "A"), (200, 300, None)]
     work._chunk_limit = 160
@@ -229,7 +235,11 @@ async def test_range_assignments_preserve_unassigned_content_and_empty_messages(
     assert work._assemble(items) == messages
     duplicate = Assignments([GroupAssignment(1, "B"), GroupAssignment(1, "B")])
     with pytest.raises(ConfigurationError, match="overlap"):
-        await runner(messages, strategy=GroupedReduction(duplicate), target=150)._assignments()
+        await runner(
+            messages,
+            strategy=GroupedReduction(GroupedReductionConfig(grouping=duplicate)),
+            target=150,
+        )._assignments()
 
 
 async def test_hierarchical_parallelism_is_bounded_and_failures_cancel_siblings():
@@ -440,7 +450,9 @@ async def test_grouped_tool_exchanges_reject_conflicts_and_partial_assignments()
         await runner(messages, strategy=GroupedReduction()).run(force=False)
     grouping = Assignments([GroupAssignment(1, "A", 0, 10)])
     with pytest.raises(ConfigurationError, match="split"):
-        await runner(messages, strategy=GroupedReduction(grouping)).run(force=False)
+        await runner(
+            messages, strategy=GroupedReduction(GroupedReductionConfig(grouping=grouping))
+        ).run(force=False)
 
 
 async def test_work_and_request_limits_are_checked_before_model_invocation():
@@ -518,7 +530,9 @@ async def test_forced_reduction_finishes_without_crossing_locked_content():
     result = await work.run(force=True)
     assert result.model_calls > 0
     assert [message.group_id for message in result.messages] == ["B", "A", "B", "A"]
-    grouped = runner(messages, target=1000, strategy=GroupedReduction(order="grouped"))
+    grouped = runner(
+        messages, target=1000, strategy=GroupedReduction(GroupedReductionConfig(order="grouped"))
+    )
     assert len((await grouped.run(force=True)).messages) == 2
     unchanged = runner(history(2), target=1000, keep_from=0)
     assert (await unchanged.run(force=True)).model_calls == 0

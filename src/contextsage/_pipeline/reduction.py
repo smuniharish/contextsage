@@ -15,7 +15,7 @@ from contextsage._pipeline.recovery import restate
 from contextsage._pipeline.summary import summary_text, transcript
 from contextsage._pipeline.validation import orphaned_tool_results, validate
 from contextsage.errors import ConfigurationError, ReductionError
-from contextsage.messages import Message, ProtectedSpan
+from contextsage.messages import Message, ProtectedSpan, SummaryLineage
 from contextsage.reduction import (
     GroupAssignment,
     GroupedReduction,
@@ -72,6 +72,71 @@ class _Item:
     @property
     def locked(self) -> bool:
         return self.hard or self.kept
+
+
+@dataclass(frozen=True, slots=True)
+class _Provenance:
+    """The items one summary call replaces, separated from reference-only context.
+
+    Reference items are prior context shown to the summary model; they stay in
+    the history, so they never contribute ancestry, sources, generation,
+    facts or protected text. A call whose items are all references condenses
+    context for a later call and replaces nothing.
+    """
+
+    items: tuple[_Item, ...]
+    messages: tuple[Message, ...]
+    lineages: tuple[SummaryLineage, ...]
+    condenses_context: bool
+
+    @classmethod
+    def of(cls, items: Sequence[_Item]) -> _Provenance:
+        condenses_context = all(item.reference for item in items)
+        sources = tuple(items if condenses_context else (i for i in items if not i.reference))
+        messages = tuple(message for item in sources for message in item.messages)
+        lineages = dict.fromkeys(
+            message.lineage for message in messages if message.lineage is not None
+        )
+        return cls(sources, messages, tuple(lineages), condenses_context)
+
+    @property
+    def generation(self) -> int:
+        return max((lineage.generation for lineage in self.lineages), default=0) + 1
+
+    @property
+    def summary_ids(self) -> tuple[str, ...]:
+        return tuple(
+            dict.fromkeys(lineage.summary_id for lineage in self.lineages if lineage.summary_id)
+        )
+
+    def ranges(self) -> tuple[SourceRange, ...]:
+        ranges: dict[int, list[SourceRange]] = {}
+        for item in self.items:
+            for source in item.sources:
+                ranges.setdefault(source.message_index, []).append(source)
+        merged: list[SourceRange] = []
+        for index, spans in sorted(ranges.items()):
+            for span in sorted(set(spans), key=lambda source: (source.start, source.end)):
+                if merged and merged[-1].message_index == index and span.start <= merged[-1].end:
+                    previous = merged[-1]
+                    merged[-1] = SourceRange(index, previous.start, max(previous.end, span.end))
+                else:
+                    merged.append(span)
+        return tuple(merged)
+
+    def message_ids(self, history: Sequence[Message]) -> tuple[str, ...]:
+        return tuple(
+            dict.fromkeys(
+                message.id
+                for item in self.items
+                for message in (
+                    item.messages
+                    if item.generated
+                    else tuple(history[source.message_index] for source in item.sources)
+                )
+                if message.id
+            )
+        )
 
 
 class _NoProgressError(ReductionError):
@@ -244,7 +309,7 @@ class ReductionRunner:
             for chunk in chunks:
                 if chunk.locked:
                     continue
-                position = chunk.run if self.strategy.order == "timeline" else chunk.barrier
+                position = chunk.run if self.strategy.config.order == "timeline" else chunk.barrier
                 key = (chunk.group_id, position)
                 if key in keys:
                     return False
@@ -262,7 +327,7 @@ class ReductionRunner:
     async def _assignments(self) -> dict[int, list[tuple[int, int, str | None]]]:
         assignments: Sequence[GroupAssignment] = ()
         if isinstance(self.strategy, GroupedReduction):
-            assignments = await self.strategy.grouping.assign(self.messages)
+            assignments = await self.strategy.config.grouping.assign(self.messages)
             if isinstance(assignments, (str, bytes)) or not isinstance(assignments, Sequence):
                 raise ConfigurationError(
                     "grouping must return a sequence of GroupAssignment objects"
@@ -300,9 +365,9 @@ class ReductionRunner:
         result: dict[int, list[tuple[int, int, str | None]]] = {}
         if isinstance(self.strategy, GroupedReduction):
             assigned = {assignment.group_id for assignment in assignments}
-            requested = set(self.strategy.dependencies)
+            requested = set(self.strategy.config.dependencies)
             requested.update(
-                group for groups in self.strategy.dependencies.values() for group in groups
+                group for groups in self.strategy.config.dependencies.values() for group in groups
             )
             if not requested.issubset(assigned):
                 raise ConfigurationError("group dependencies refer to unassigned groups")
@@ -629,7 +694,8 @@ class ReductionRunner:
             if any(item.locked for item in items[group[0] : group[-1] + 1]):
                 raise ConfigurationError("a reduction group cannot cross locked content")
             if not (
-                isinstance(self.strategy, GroupedReduction) and self.strategy.order == "grouped"
+                isinstance(self.strategy, GroupedReduction)
+                and self.strategy.config.order == "grouped"
             ) and group != tuple(range(group[0], group[-1] + 1)):
                 raise ConfigurationError("a reduction group must be contiguous")
 
@@ -656,7 +722,9 @@ class ReductionRunner:
                 if isinstance(self.strategy, GroupedReduction):
                     label = items[group[0]].group_id
                     dependencies = (
-                        self.strategy.dependencies.get(label, ()) if label is not None else ()
+                        self.strategy.config.dependencies.get(label, ())
+                        if label is not None
+                        else ()
                     )
                     related = {label, *dependencies}
                     context = [
@@ -805,7 +873,8 @@ class ReductionRunner:
         return expanded
 
     async def _call(self, items: Sequence[_Item], target: int) -> _Item:
-        messages = tuple(message for item in items for message in item.messages)
+        provenance = _Provenance.of(items)
+        messages = provenance.messages
         request = self._request(items, target)
         tokens = await self.summary_counter.count([Message("user", request)])
         if tokens > self._summary_budget.available_tokens:
@@ -824,8 +893,7 @@ class ReductionRunner:
         if not isinstance(reply, str) or not reply.strip():
             raise ReductionError("the summary model returned an empty summary")
         summary_id = new_summary_id()
-        lineages = [message.lineage for message in messages if message.lineage is not None]
-        generation = max((lineage.generation for lineage in lineages), default=0) + 1
+        lineages = provenance.lineages
         missing_from_source = set(validate(messages, self.facts).missing)
         facts = tuple(
             dict.fromkeys(
@@ -847,54 +915,29 @@ class ReductionRunner:
                 ]
             )
         )
-        reference_only = all(item.reference for item in items)
-        source_items = (
-            list(items) if reference_only else [item for item in items if not item.reference]
-        )
+        group_id = provenance.items[0].group_id
         summary = replace(
             stamp(
                 summary_message(summary_text(reply)),
                 summary_id=summary_id,
-                generation=generation,
-                source_summary_ids=tuple(
-                    lineage.summary_id for lineage in lineages if lineage.summary_id
-                ),
+                generation=provenance.generation,
+                source_summary_ids=provenance.summary_ids,
                 facts=facts,
                 protected_texts=protected,
             ),
-            group_id=source_items[0].group_id,
+            group_id=group_id,
         )
         restored, restated = self._restore((summary,), facts, protected)
         self._restated |= restated
         summary = restored[0]
-        ranges: dict[int, list[SourceRange]] = {}
-        for item in source_items:
-            for source in item.sources:
-                ranges.setdefault(source.message_index, []).append(source)
-        merged: list[SourceRange] = []
-        for index, spans in sorted(ranges.items()):
-            for span in sorted(set(spans), key=lambda source: (source.start, source.end)):
-                if merged and merged[-1].message_index == index and span.start <= merged[-1].end:
-                    previous = merged[-1]
-                    merged[-1] = SourceRange(index, previous.start, max(previous.end, span.end))
-                else:
-                    merged.append(span)
-        sources = tuple(merged)
-        source_ids = tuple(
-            dict.fromkeys(
-                message.id
-                for item in items
-                for message in (
-                    item.messages
-                    if item.generated
-                    else tuple(self.messages[source.message_index] for source in item.sources)
-                )
-                if message.id
-            )
-        )
-        self.records.append(ReductionRecord(summary_id, source_ids))
+        if not provenance.condenses_context:
+            self.records.append(ReductionRecord(summary_id, provenance.message_ids(self.messages)))
         return _Item(
-            (summary,), sources, source_items[0].group_id, generated=True, reference=reference_only
+            (summary,),
+            provenance.ranges(),
+            group_id,
+            generated=True,
+            reference=provenance.condenses_context,
         )
 
     def _assemble(self, items: Sequence[_Item]) -> list[Message]:
