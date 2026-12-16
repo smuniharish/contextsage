@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING, Any, override
 
 import pytest
 from agxai import (
+    FinishRunRequest,
     InMemoryProvenanceStore,
     MemoryOperation,
     ProvenanceLink,
-    ProvenanceStore,
+    StartRunRequest,
+    XAIConfig,
     XAIRuntime,
 )
 from parsefabric.builtins import CodeDetector
@@ -233,7 +235,7 @@ async def test_defaults_are_created_and_closed():
     )
     assert engine.policy.name == "BalancedPolicy"
     assert type(engine.sink).__name__ == "LoggingEventSink"
-    assert engine.runtime.application_id == "contextsage"
+    assert engine.runtime.config.application_id == "contextsage"
     await engine.prepare()
     await engine.aclose()
     await engine.aclose()
@@ -396,8 +398,8 @@ async def test_summaries_without_a_thread_record_no_shared_lineage():
             await super().write(item)
 
     store = RecordingStore()
-    runtime = XAIRuntime(application_id="contextsage")
-    runtime.register(ProvenanceStore, store)
+    runtime = XAIRuntime(XAIConfig(application_id="contextsage"))
+    runtime.register(store)
     async with summarizer(runtime=runtime) as engine:
         result = await engine.summarize(SummarizationRequest(messages=chat(5)))
     assert result.event is not None
@@ -777,7 +779,7 @@ async def test_closed_summarizer_refuses_work():
 
 async def test_provided_resources_are_flushed_not_closed():
     sink, backend = Sink(), Backend()
-    runtime = XAIRuntime(application_id="contextsage")
+    runtime = XAIRuntime(XAIConfig(application_id="contextsage"))
     engine = summarizer(sink=sink, backend=backend, runtime=runtime)
     await engine.summarize(SummarizationRequest(messages=chat(5)))
     await engine.aclose()
@@ -857,12 +859,16 @@ async def test_operations_require_their_request_objects():
 
 
 async def test_summaries_are_recorded_as_memory_writes_of_the_active_run():
-    runtime = XAIRuntime(application_id="contextsage")
+    runtime = XAIRuntime(XAIConfig(application_id="contextsage"))
     async with summarizer(runtime=runtime) as engine:
-        run = await runtime.start_run({"configurable": {"thread_id": "t"}})
+        run = await runtime.start_run(
+            StartRunRequest(
+                context=runtime.context_from_config({"configurable": {"thread_id": "t"}})
+            )
+        )
         with runtime.activate_run(run):
             result = await engine.summarize(SummarizationRequest(messages=chat(5), thread_id="t"))
-        await runtime.finish_run(run)
+        await runtime.finish_run(FinishRunRequest(run=run))
     assert result.event is not None
     assert len(run.execution.memory) == result.event.model_calls
     assert any(memory.memory_id == result.event.summary_id for memory in run.execution.memory)
@@ -872,8 +878,8 @@ async def test_summaries_are_recorded_as_memory_writes_of_the_active_run():
 
 
 async def test_provenance_failures_never_interrupt_summarization(caplog):
-    runtime = XAIRuntime(application_id="contextsage")
-    runtime.register(ProvenanceStore, BrokenStore())
+    runtime = XAIRuntime(XAIConfig(application_id="contextsage"))
+    runtime.register(BrokenStore())
     async with summarizer(runtime=runtime) as engine:
         result = await engine.summarize(SummarizationRequest(messages=chat(5), thread_id="t"))
     assert result.event is not None

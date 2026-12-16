@@ -4,7 +4,7 @@ import asyncio
 from typing import TYPE_CHECKING, override
 
 import pytest
-from agxai import ProvenanceStore, XAIRuntime
+from agxai import XAIConfig, XAIRuntime
 from parsefabric.builtins import CodeDetector
 from parsefabric.execution import AsyncExecutionBackend
 from parsefabric.models import Evidence, ParsedEvent
@@ -142,16 +142,17 @@ async def test_orphans_are_rejected_even_when_facts_need_restoration():
 
 
 def test_agxai_runtime_components_are_validated():
-    runtime = XAIRuntime(application_id="contextsage")
+    runtime = XAIRuntime(XAIConfig(application_id="contextsage"))
     with pytest.raises(TypeError, match="ProvenanceStore"):
-        runtime.register(ProvenanceStore, object())  # type: ignore[arg-type]
+        runtime.register(object())  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="XAIPlugin"):
-        XAIRuntime(application_id="contextsage", plugins=[object()])  # type: ignore[list-item]
+        runtime.plugins.add(object())  # type: ignore[arg-type]
 
 
 async def test_agxai_runtime_identity_is_configurable():
-    runtime = XAIRuntime(application_id="app", tenant_id="acme", graph_id="g")
-    assert (runtime.application_id, runtime.tenant_id, runtime.graph_id) == ("app", "acme", "g")
+    runtime = XAIRuntime(XAIConfig(application_id="app", tenant_id="acme", graph_id="g"))
+    identity = runtime.config
+    assert (identity.application_id, identity.tenant_id, identity.graph_id) == ("app", "acme", "g")
     await runtime.close()
 
 

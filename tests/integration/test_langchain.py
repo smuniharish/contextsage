@@ -11,6 +11,7 @@ from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import (
     AIMessage,
+    AIMessageChunk,
     AnyMessage,
     ChatMessage,
     HumanMessage,
@@ -370,29 +371,22 @@ async def test_agent_history_is_summarized_and_checkpointed():
     await hook.aclose()
 
 
-@pytest.mark.filterwarnings("ignore:The v3 streaming")
-async def test_summary_model_calls_are_hidden_or_tagged_in_streams():
+async def test_summary_model_calls_are_hidden_from_streams():
     hook = middleware()
     graph = agent(hook)
-    run = await graph.astream_events(
-        {"messages": history(5)}, {"configurable": {"thread_id": "v3"}}, version="v3"
+    generated = "".join(
+        [
+            str(chunk.content)
+            async for chunk, _ in graph.astream(
+                {"messages": history(5)},
+                {"configurable": {"thread_id": "streamed"}},
+                stream_mode="messages",
+            )
+            if isinstance(chunk, AIMessageChunk)
+        ]
     )
-    async with run:
-        texts = [await stream.text async for stream in run.messages]
-    assert SUMMARY not in texts
-    assert "final answer" in texts
-    tagged = [
-        chunk.content
-        async for chunk, metadata in graph.astream(
-            {"messages": history(5)},
-            {"configurable": {"thread_id": "streamed"}},
-            stream_mode="messages",
-        )
-        if metadata.get("lc_source") == "summarization"
-    ]
-    combined = "".join(str(content) for content in tagged)
-    assert combined
-    assert combined.replace(SUMMARY, "") == ""
+    assert "final answer" in generated
+    assert SUMMARY not in generated
     await hook.aclose()
 
 

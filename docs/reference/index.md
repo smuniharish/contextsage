@@ -1339,8 +1339,6 @@ Install `contextsage[langchain]` to import
 
 ```python
 class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, Any]):
-    transformers = (InternalCallTransformer,)
-
     def __init__(self, config: LangChainMiddlewareConfig) -> None: ...
 ```
 
@@ -1358,10 +1356,6 @@ in the agent state. Provenance is scoped by the LangGraph thread ID.
 
 - `ConfigurationError`: If an argument is invalid or the model cannot be
   initialized.
-
-**Members**
-
-- `transformers`: Keeps the summary model's tokens out of the agent's streamed messages.
 
 #### `IntelligentSummarizationMiddleware.summarizer` { #contextsage.integrations.langchain.IntelligentSummarizationMiddleware.summarizer }
 
@@ -1463,9 +1457,9 @@ class LangChainSummaryModel(LanguageModel):
 
 A `parsefabric.LanguageModel` backed by a LangChain chat model.
 
-Summary calls are tagged with ``lc_source="summarization"`` and
-LangChain's internal-call metadata, so their tokens never appear in the
-agent's streamed messages.
+Summary calls carry ``lc_source="summarization"`` metadata and
+LangGraph's ``nostream`` tag, so their tokens never appear in the agent's
+streamed messages.
 
 **Arguments**
 

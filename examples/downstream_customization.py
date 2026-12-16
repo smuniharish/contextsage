@@ -9,8 +9,8 @@ instead of hiding them:
   any parsefabric ``Tokenizer``; `ParsingOptions` takes a JSON codec, a code
   detector, a parser registry, a lifecycle ``ObservabilitySink`` and an
   ``ExecutionBackend``.
-- agxai records summary provenance. Its ``XAIRuntime`` accepts the identity
-  and registers a ``ProvenanceStore``, ``ObservabilityProvider``,
+- agxai records summary provenance. Its ``XAIRuntime`` takes the identity in
+  an ``XAIConfig`` and registers a ``ProvenanceStore``, ``ObservabilityProvider``,
   ``CapturePolicy``, and other agxai extension points.
 
 Every component below is a subclass of the downstream package's abstract base
@@ -27,10 +27,12 @@ from _shared import DEMO_BUDGET, ScriptedModel
 from agxai import (
     CapturePolicy,
     DefaultCapturePolicy,
+    FinishRunRequest,
     InMemoryProvenanceStore,
     ObservabilityProvider,
     PolicyDecision,
-    ProvenanceStore,
+    StartRunRequest,
+    XAIConfig,
     XAIRuntime,
 )
 from parsefabric import StrictJSONCodec
@@ -155,13 +157,11 @@ async def main() -> None:
     capture = AuditedCapture()
     observability = EventCounter()
     runtime = XAIRuntime(
-        application_id="fulfilment",
-        tenant_id="acme",
-        graph_id="support-agent",
+        XAIConfig(application_id="fulfilment", tenant_id="acme", graph_id="support-agent")
     )
-    runtime.register(ProvenanceStore, store)
-    runtime.register(CapturePolicy, capture)
-    runtime.register(ObservabilityProvider, observability)
+    runtime.register(store)
+    runtime.register(capture)
+    runtime.register(observability)
     try:
         async with ContextSummarizer(
             ContextSageConfig(
@@ -187,12 +187,18 @@ async def main() -> None:
             # Inside an agxai run (as in an agxai-instrumented agent), the summary
             # is also recorded as a memory write that passes the capture policy
             # and reaches the observability provider.
-            run = await runtime.start_run({"configurable": {"thread_id": "ticket-88"}})
+            run = await runtime.start_run(
+                StartRunRequest(
+                    context=runtime.context_from_config(
+                        {"configurable": {"thread_id": "ticket-88"}}
+                    )
+                )
+            )
             with runtime.activate_run(run):
                 result = await summarizer.summarize(
                     SummarizationRequest(messages=HISTORY, thread_id="ticket-88")
                 )
-            await runtime.finish_run(run)
+            await runtime.finish_run(FinishRunRequest(run=run))
             if result.event is None or result.event.summary_id is None:
                 raise SystemExit("The history did not trigger summarization.")
             links = await summarizer.lineage(
@@ -210,7 +216,8 @@ async def main() -> None:
     print(f"capture policy allowed: {dict(sorted(capture.allowed.items()))}")
     print(f"observability events: {observability.emitted > 0}")
     print(f"lineage links for summary: {len(links)}")
-    print(f"recorded under: {runtime.application_id}/{runtime.tenant_id}/{runtime.graph_id}")
+    identity = runtime.config
+    print(f"recorded under: {identity.application_id}/{identity.tenant_id}/{identity.graph_id}")
 
 
 if __name__ == "__main__":

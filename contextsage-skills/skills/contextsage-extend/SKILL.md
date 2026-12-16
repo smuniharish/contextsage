@@ -56,7 +56,8 @@ demonstrates implementations.
    framework metadata or checkpoint state. Metadata changes require an update
    even when content is unchanged.
 4. For a custom store, implement agxai's `ProvenanceStore` ABC and follow its
-   store contract. Register it with `runtime.register(ProvenanceStore, store)`
+   store contract; its `get`, `parents` and `children` take a `RecordLookup`.
+   Register it with `runtime.register(store)`
    on an `agxai.XAIRuntime` and pass that runtime as
    `ContextSageConfig(runtime=...)`; ContextSage does not define a separate
    database-store API, and it never closes a runtime you supply.

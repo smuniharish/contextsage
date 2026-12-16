@@ -31,7 +31,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 from _shared import DEMO_BUDGET, ScriptedModel
-from agxai import Execution, ProvenanceLink, ProvenanceStore, StoreFilter, XAIRuntime
+from agxai import Execution, ProvenanceLink, ProvenanceStore, StoreFilter, XAIConfig, XAIRuntime
 from agxai.core import XAIEvent
 
 from contextsage import (
@@ -49,7 +49,8 @@ from contextsage import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 
-    from agxai import ExecutionContext
+    from agxai import ExecutionContext, RecordLookup
+    from agxai import LineageQuery as LinkLineageQuery
     from agxai.core import CanonicalEvent, StoreQuery
 
     type StoredItem = Execution | ProvenanceLink | CanonicalEvent
@@ -208,8 +209,9 @@ class PostgresProvenanceStore(ProvenanceStore):
             )
 
     @override
-    async def get(self, entity_id: str, *, context: ExecutionContext) -> StoredItem | None:
-        """Return the record whose ``id`` is ``entity_id`` in the context's run, if any."""
+    async def get(self, lookup: RecordLookup) -> StoredItem | None:
+        """Return the record whose ``id`` is the lookup's entity in its run, if any."""
+        context, entity_id = lookup.context, lookup.entity_id
         async with self._pool.connection() as connection:
             rows = await (
                 await connection.execute(
@@ -255,36 +257,29 @@ class PostgresProvenanceStore(ProvenanceStore):
             yield _decode(*row)
 
     @override
-    async def parents(
-        self, entity_id: str, *, context: ExecutionContext
-    ) -> Sequence[ProvenanceLink]:
-        """Return the links whose target is ``entity_id`` within the context's run."""
-        return await self._links(entity_id, context, "target_id")
+    async def parents(self, lookup: RecordLookup) -> Sequence[ProvenanceLink]:
+        """Return the links whose target is the lookup's entity within its run."""
+        return await self._links(lookup, "target_id")
 
     @override
-    async def children(
-        self, entity_id: str, *, context: ExecutionContext
-    ) -> Sequence[ProvenanceLink]:
-        """Return the links whose source is ``entity_id`` within the context's run."""
-        return await self._links(entity_id, context, "source_id")
+    async def children(self, lookup: RecordLookup) -> Sequence[ProvenanceLink]:
+        """Return the links whose source is the lookup's entity within its run."""
+        return await self._links(lookup, "source_id")
 
     @override
-    async def lineage(
-        self, entity_id: str, *, context: ExecutionContext, max_depth: int = 100
-    ) -> Sequence[ProvenanceLink]:
-        """Return every upstream link of ``entity_id`` with one recursive query.
+    async def lineage(self, query: LinkLineageQuery) -> Sequence[ProvenanceLink]:
+        """Return every upstream link of the queried entity with one recursive query.
 
         Like the inherited walk, links are nearest first, each link appears
         once, and cycles terminate; links at the same depth are ordered by time.
         """
-        if max_depth < 1:
-            raise ValueError("max_depth must be positive")
+        context = query.context
         parameters = {
             "application_id": context.application_id,
             "tenant_id": context.tenant_id,
             "run_id": context.run_id,
-            "entity_id": entity_id,
-            "max_depth": max_depth,
+            "entity_id": query.entity_id,
+            "max_depth": query.max_depth,
         }
         async with self._pool.connection() as connection:
             rows = await (await connection.execute(_LINEAGE, parameters)).fetchall()
@@ -307,9 +302,8 @@ class PostgresProvenanceStore(ProvenanceStore):
         if self._owns_pool:
             await self._pool.close()
 
-    async def _links(
-        self, entity_id: str, context: ExecutionContext, field: str
-    ) -> tuple[ProvenanceLink, ...]:
+    async def _links(self, lookup: RecordLookup, field: str) -> tuple[ProvenanceLink, ...]:
+        context, entity_id = lookup.context, lookup.entity_id
         async with self._pool.connection() as connection:
             rows = await (
                 await connection.execute(
@@ -343,8 +337,8 @@ async def summarize_conversation(dsn: str) -> str:
     """Summarize a conversation twice and return the latest summary ID."""
     store = PostgresProvenanceStore(dsn)
     await store.open()
-    runtime = XAIRuntime(application_id="claims", tenant_id="acme")
-    runtime.register(ProvenanceStore, store)
+    runtime = XAIRuntime(XAIConfig(application_id="claims", tenant_id="acme"))
+    runtime.register(store)
     try:
         async with ContextSummarizer(
             ContextSageConfig(
@@ -383,8 +377,8 @@ async def audit(dsn: str, summary_id: str) -> None:
     """Read the lineage back through a new store and runtime."""
     store = PostgresProvenanceStore(dsn)
     await store.open(create_schema=False)
-    runtime = XAIRuntime(application_id="claims", tenant_id="acme")
-    runtime.register(ProvenanceStore, store)
+    runtime = XAIRuntime(XAIConfig(application_id="claims", tenant_id="acme"))
+    runtime.register(store)
     try:
         async with ContextSummarizer(
             ContextSageConfig(

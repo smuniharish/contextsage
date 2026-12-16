@@ -51,14 +51,14 @@ register components on it, and pass it as `ContextSageConfig.runtime`:
 ```python
 from dataclasses import replace
 
-from agxai import ProvenanceStore, XAIRuntime
+from agxai import XAIConfig, XAIRuntime
 
 from contextsage import ContextSummarizer, SummarizationRequest
 
 
 async def summarize_with_store(config, store, messages):
-    runtime = XAIRuntime(application_id="support-agent")
-    runtime.register(ProvenanceStore, store)
+    runtime = XAIRuntime(XAIConfig(application_id="support-agent"))
+    runtime.register(store)
     try:
         async with ContextSummarizer(replace(config, runtime=runtime)) as summarizer:
             return await summarizer.summarize(
@@ -69,9 +69,9 @@ async def summarize_with_store(config, store, messages):
 ```
 
 A runtime you supply is flushed but never closed by the summarizer, so it can
-be shared with other agxai instrumentation in the agent. The runtime accepts
-agxai configuration, a registry, application/tenant/graph identity, plugins,
-custom state capture, and custom observability, attribution, explanation,
-policy and capture-policy providers. See
+be shared with other agxai instrumentation in the agent. Its `XAIConfig`
+sets the application/tenant/graph identity and state capture; plugins and
+custom observability, attribution, explanation, policy and capture-policy
+providers are added to the runtime. See
 [downstream customization](integrations.md#downstream-customization) and the
 [PostgreSQL example](https://github.com/smuniharish/contextsage/blob/master/examples/postgres_store.py).

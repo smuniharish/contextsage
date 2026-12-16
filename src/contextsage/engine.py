@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Self
 
-from agxai import XAIRuntime
+from agxai import XAIConfig, XAIRuntime
 from opentelemetry import trace
 from parsefabric.execution import ThreadExecutionBackend
 
@@ -149,7 +149,9 @@ class ContextSummarizer:
         self._sink = LoggingEventSink() if config.sink is None else config.sink
         self._owns_runtime = config.runtime is None
         self._runtime = (
-            XAIRuntime(application_id="contextsage") if config.runtime is None else config.runtime
+            XAIRuntime(XAIConfig(application_id="contextsage"))
+            if config.runtime is None
+            else config.runtime
         )
         self._provenance = ProvenanceRecorder(self._runtime)
         self._pipeline: Pipeline | None = None

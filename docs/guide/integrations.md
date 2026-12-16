@@ -87,8 +87,8 @@ graph; pass the same IDs in those requests.
 
 ### What ContextSage reuses from LangChain
 
-The middleware reuses LangChain's chat-model `ainvoke`, its internal-call
-stream filtering (so summary tokens never appear in the agent's stream),
+The middleware reuses LangChain's chat-model `ainvoke`, LangGraph's
+`TAG_NOSTREAM` tag (so summary tokens never appear in the agent's stream),
 `count_tokens_approximately` as the default counter, the `lc_source`
 summary marker, and LangGraph's `REMOVE_ALL_MESSAGES` state update.
 LangChain's `DEFAULT_SUMMARY_PROMPT` contains `{messages}` and can be passed
@@ -127,13 +127,12 @@ Each parsefabric component follows the dependency's ABC. See
 ### agxai
 
 Create an `agxai.XAIRuntime` and pass it as `ContextSageConfig.runtime`. The
-runtime takes:
+runtime takes one `XAIConfig` carrying the application, tenant and graph
+IDs, state capture, redaction, failure mode and concurrency settings. Add
+`XAIPlugin` instances through `runtime.plugins`.
 
-- `XAIConfig` and `Registry`.
-- Application, tenant and graph IDs.
-- `XAIPlugin` instances and custom state capture.
-
-Register components on it with `runtime.register(...)`:
+Register components with `runtime.register(component)`; the runtime binds
+each one to every capability its class implements:
 
 - `ProvenanceStore`.
 - `ObservabilityProvider`, `AttributionEngine`, `ExplanationEngine`, and

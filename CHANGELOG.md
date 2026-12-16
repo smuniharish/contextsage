@@ -32,6 +32,10 @@ features and improvements.
   as written, and never reorders list items; non-standard JSON is left as is.
 - Upgraded to parsefabric 2 and agxai 2 and to the latest stable releases of
   every dependency.
+- The default and supplied agxai runtimes are configured with `XAIConfig`,
+  and components are registered with `runtime.register(component)`.
+- The LangChain summary model's calls carry LangGraph's `TAG_NOSTREAM` tag,
+  keeping summary tokens out of every agent stream.
 
 ## [1.0.2]
 

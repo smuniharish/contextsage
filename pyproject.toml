@@ -1,5 +1,5 @@
 [build-system]
-requires = ["uv_build>=0.13.12,<0.14"]
+requires = ["uv_build>=0.13.16,<0.14"]
 build-backend = "uv_build"
 
 [project]
@@ -41,20 +41,20 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "agxai>=2.0.1,<3",
-  "opentelemetry-api>=1.45.3,<2",
+  "agxai>=2.0.2,<3",
+  "opentelemetry-api>=1.46.1,<2",
   "parsefabric>=2.0.0,<3",
 ]
 
 [project.optional-dependencies]
 langchain = [
-  "langchain>=1.5.2,<2",
-  "langchain-core>=1.8.5,<2",
-  "langgraph>=1.2.25,<2",
+  "langchain>=1.7.0,<2",
+  "langchain-core>=1.9.5,<2",
+  "langgraph>=1.3.3,<2",
 ]
 otel = [
-  "opentelemetry-exporter-otlp-proto-http>=1.45.3,<2",
-  "opentelemetry-sdk>=1.45.3,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.46.1,<2",
+  "opentelemetry-sdk>=1.46.1,<2",
 ]
 all = ["contextsage[langchain,otel]"]
 
@@ -67,16 +67,16 @@ Repository = "https://github.com/smuniharish/contextsage"
 
 [dependency-groups]
 test = [
-  "hypothesis>=6.170.27",
-  "opentelemetry-sdk>=1.45.3,<2",
+  "hypothesis>=6.177.0",
+  "opentelemetry-sdk>=1.46.1,<2",
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",
   "pytest-cov>=7.1.0",
   "skills-ref>=0.1.1,<1",
 ]
-lint = ["black>=26.10.1,<27", "ruff>=0.17.6"]
-types = ["pyrefly>=1.5.1"]
-docs = ["zensical>=0.1.4,<0.2"]
+lint = ["black>=26.12.0,<27", "ruff>=0.17.7"]
+types = ["pyrefly>=1.5.3"]
+docs = ["zensical>=0.1.6,<0.2"]
 release = ["twine>=7.0.0,<8"]
 dev = [
   { include-group = "test" },
@@ -85,14 +85,14 @@ dev = [
   { include-group = "release" },
 ]
 examples = [
-  "deepagents>=0.7.44,<1",
-  "langchain-openai>=1.8.5,<2",
+  "deepagents>=0.7.53,<1",
+  "langchain-openai>=1.8.10,<2",
   "langgraph-swarm>=0.1.0,<1",
-  "openai>=3.62.2,<4",
-  "prometheus-client>=0.26.0,<1",
-  "psycopg[binary,pool]>=3.3.9,<4",
+  "openai>=3.71.0,<4",
+  "prometheus-client>=0.27.0,<1",
+  "psycopg[binary,pool]>=3.3.10,<4",
   "python-dotenv>=1.2.4,<2",
-  "sqlglot>=30.36.0,<31",
+  "sqlglot>=30.40.0,<31",
 ]
 
 [tool.uv]
@@ -108,10 +108,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = [".", "examples"]
 xfail_strict = true
-filterwarnings = [
-  "error",
-  "ignore:.*asyncio\\.iscoroutinefunction.*:DeprecationWarning:langsmith",
-]
+filterwarnings = ["error"]
 markers = [
   "live: calls a real OpenAI-compatible model configured through CONTEXTSAGE_LLM_*",
   "examples: executes the scripts under examples/",

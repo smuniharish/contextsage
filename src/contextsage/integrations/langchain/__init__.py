@@ -32,10 +32,6 @@ from contextsage.errors import ConfigurationError, ContextSageError
 from contextsage.messages import Message, ProtectedSpan, SummaryLineage, ToolCall
 
 try:
-    from langchain.agents.middleware.internal_call_transformer import (
-        InternalCallTransformer,
-        internal_call_metadata,
-    )
     from langchain.agents.middleware.types import AgentMiddleware, AgentState
     from langchain.chat_models import init_chat_model
     from langchain_core.language_models import BaseChatModel
@@ -48,6 +44,7 @@ try:
         ToolMessage,
     )
     from langchain_core.messages.utils import count_tokens_approximately
+    from langgraph.constants import TAG_NOSTREAM
     from langgraph.errors import GraphBubbleUp
     from langgraph.graph.message import REMOVE_ALL_MESSAGES
 except ImportError as error:  # pragma: no cover - requires an environment without the extra
@@ -254,9 +251,9 @@ def _new_message(message: Message) -> BaseMessage:
 class LangChainSummaryModel(LanguageModel):
     """A `parsefabric.LanguageModel` backed by a LangChain chat model.
 
-    Summary calls are tagged with ``lc_source="summarization"`` and
-    LangChain's internal-call metadata, so their tokens never appear in the
-    agent's streamed messages.
+    Summary calls carry ``lc_source="summarization"`` metadata and
+    LangGraph's ``nostream`` tag, so their tokens never appear in the agent's
+    streamed messages.
 
     Args:
         model: A LangChain chat model, or an ``init_chat_model`` identifier
@@ -300,7 +297,7 @@ class LangChainSummaryModel(LanguageModel):
     async def complete(self, messages: Sequence[ChatMessage]) -> str:
         reply = await self._model.ainvoke(
             [_new_message(Message(message.role, message.content)) for message in messages],
-            config={"metadata": {"lc_source": _SUMMARY_SOURCE, **internal_call_metadata()}},
+            config={"metadata": {"lc_source": _SUMMARY_SOURCE}, "tags": [TAG_NOSTREAM]},
         )
         return reply.text
 
@@ -405,9 +402,6 @@ class IntelligentSummarizationMiddleware(AgentMiddleware[AgentState[Any], Any, A
         ConfigurationError: If an argument is invalid or the model cannot be
             initialized.
     """
-
-    transformers = (InternalCallTransformer,)
-    """Keeps the summary model's tokens out of the agent's streamed messages."""
 
     def __init__(self, config: LangChainMiddlewareConfig) -> None:
         super().__init__()

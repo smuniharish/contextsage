@@ -6,7 +6,14 @@ import logging
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 
-from agxai import ExecutionContext, MemoryInput, MemoryOperation, ProvenanceLink, ProvenanceStore
+from agxai import (
+    ExecutionContext,
+    LineageQuery,
+    MemoryInput,
+    MemoryOperation,
+    ProvenanceLink,
+    ProvenanceStore,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -48,10 +55,11 @@ class ProvenanceRecorder:
         ``graph_id`` defaults to the runtime's graph, so recording, lookup and
         deletion resolve the same scope when given the same identifiers.
         """
-        graph = graph_id or self.runtime.graph_id
+        identity = self.runtime.config
+        graph = graph_id or identity.graph_id
         return ExecutionContext(
-            application_id=self.runtime.application_id,
-            tenant_id=self.runtime.tenant_id,
+            application_id=identity.application_id,
+            tenant_id=identity.tenant_id,
             graph_id=graph,
             run_id=uuid5(_RUN_NAMESPACE, f"{graph}\x00{thread_id}"),
             thread_id=thread_id,
@@ -87,16 +95,14 @@ class ProvenanceRecorder:
                             metadata={"recorded_by": MEMORY_NAMESPACE},
                         )
                     )
-            run = self.runtime.current_run
-            if run is not None:
+            if self.runtime.current_run is not None:
                 await self.runtime.record_memory(
                     MemoryInput(
                         memory_id=summary_id,
                         operation=MemoryOperation.WRITE,
                         namespace=MEMORY_NAMESPACE,
                         metadata=metadata,
-                    ),
-                    run=run,
+                    )
                 )
         except Exception:
             logger.warning(
@@ -110,7 +116,9 @@ class ProvenanceRecorder:
     ) -> tuple[ProvenanceLink, ...]:
         """Return every upstream link of a summary, nearest first."""
         return tuple(
-            await self.store.lineage(summary_id, context=self.context(thread_id, graph_id))
+            await self.store.lineage(
+                LineageQuery(entity_id=summary_id, context=self.context(thread_id, graph_id))
+            )
         )
 
     async def delete(self, thread_id: str, graph_id: str | None = None) -> int:
