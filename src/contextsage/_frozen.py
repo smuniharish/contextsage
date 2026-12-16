@@ -65,18 +65,22 @@ class FrozenDict[K, V](dict[K, V]):
 # subclass instance (which may carry mutable attributes) is never stored.
 _PLAIN_SCALARS: tuple[type[str], type[int]] = (str, int)
 
+# Well below the interpreter recursion limit, so deep input fails cleanly.
+_MAX_DEPTH = 256
+
 
 def freeze_json(value: object, *, path: str) -> JSONValue:
     """Return a read-only deep copy of a JSON value, validating every node.
 
     Accepts ``None``, strings, booleans, integers, finite floats, mappings
-    with string keys, and lists or tuples of those values. Subclasses of the
-    scalar types are copied as the plain type.
+    with string keys, and lists or tuples of those values, nested at most
+    256 containers deep. Subclasses of the scalar types are
+    copied as the plain type.
 
     Raises:
         ConfigurationError: If any value is not JSON-compatible, a mapping key
-            is not a string, a float is not finite, or a container refers to
-            itself.
+            is not a string, a float is not finite, a container refers to
+            itself, or containers nest deeper than 256.
     """
     return _freeze(value, path, set())
 
@@ -95,6 +99,8 @@ def _freeze(value: object, path: str, active: set[int]) -> JSONValue:
         raise ConfigurationError(f"{path} must be JSON-compatible, not {type(value).__name__}")
     if id(value) in active:
         raise ConfigurationError(f"{path} refers to itself")
+    if len(active) >= _MAX_DEPTH:
+        raise ConfigurationError(f"{path} nests deeper than {_MAX_DEPTH} containers")
     active.add(id(value))
     try:
         if isinstance(value, Mapping):

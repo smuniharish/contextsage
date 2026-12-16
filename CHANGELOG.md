@@ -3,6 +3,12 @@
 Notable changes to ContextSage are recorded here. Entries focus on released
 features and improvements.
 
+## [2.0.2]
+
+- Reject tool arguments nested deeper than 256 containers with
+  `ConfigurationError`, rather than allowing excessive nesting to exhaust
+  Python's recursion limit.
+
 ## [2.0.1]
 
 - `GroupedReduction` and `TokenizerTokenCounter` are configured from the
@@ -85,6 +91,7 @@ features and improvements.
 - Updated package metadata, dependency groups, examples, CI and Zensical
   documentation, with an API reference generated from the source.
 
+[2.0.2]: https://pypi.org/project/contextsage/2.0.2/
 [2.0.1]: https://pypi.org/project/contextsage/2.0.1/
 [2.0.0]: https://pypi.org/project/contextsage/2.0.0/
 [1.0.2]: https://pypi.org/project/contextsage/1.0.2/

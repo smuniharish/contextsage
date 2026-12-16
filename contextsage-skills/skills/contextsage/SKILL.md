@@ -16,7 +16,7 @@ compatibility: >-
   Python 3.12 or newer. Install contextsage from PyPI; install
   contextsage[langchain] for the optional LangChain and LangGraph integration.
 metadata:
-  version: "2.0.1"
+  version: "2.0.2"
   documentation: "https://contextsage.readthedocs.io/"
 ---
 

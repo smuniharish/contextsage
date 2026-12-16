@@ -1,9 +1,10 @@
 # ContextSage
 
-**Information-aware context summarization for AI agents.** ContextSage is
-summarization middleware: it decides when a history must shrink, what must
-survive verbatim, and whether a summary is safe to apply. Summarization must
-be information-preserving, not merely token-reducing.
+**Information-aware context summarization for AI agents.** When an agent's
+history grows too long, ContextSage decides when to shrink it, what must
+survive verbatim, and whether the summary is safe to apply. A smaller history
+is only useful if the agent can still finish its task, so ContextSage keeps or restores the original content whenever a summary
+cannot be made safe.
 
 The asynchronous core works with a framework-neutral message model. Adapt
 messages from any agent framework with `FrameworkAdapter`, or use the optional

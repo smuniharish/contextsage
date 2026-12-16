@@ -37,7 +37,7 @@ class ToolCall:
         name: Tool name.
         arguments: JSON tool arguments: ``None``, strings, booleans,
             integers, finite floats, and lists, tuples and string-keyed
-            mappings of those values.
+            mappings of those values, nested at most 256 containers deep.
 
     Raises:
         ConfigurationError: If ``id`` or ``name`` is not a string, or the

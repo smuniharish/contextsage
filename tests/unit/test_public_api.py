@@ -436,6 +436,24 @@ def test_tool_call_rejects_non_json_arguments(arguments, message):
         ToolCall("c", "search", arguments)
 
 
+def _nested(depth: int) -> object:
+    value: object = 0
+    for index in range(depth):
+        wrapped: object = [value] if index % 2 else {"k": value}
+        value = wrapped
+    return value
+
+
+def test_tool_call_bounds_argument_nesting():
+    # The arguments mapping is itself the first container.
+    call = ToolCall("c", "search", {"v": _nested(255)})
+    assert json.loads(json.dumps(call.copy_arguments())) == {"v": _nested(255)}
+    with pytest.raises(ConfigurationError, match="nests deeper than 256 containers"):
+        ToolCall("c", "search", {"v": _nested(256)})
+    with pytest.raises(ConfigurationError, match="nests deeper"):
+        ToolCall("c", "search", {"v": _nested(100_000)})
+
+
 def test_tool_call_stores_scalar_subclasses_as_plain_values():
     class Name(str):
         __slots__ = ()

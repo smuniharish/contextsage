@@ -13,7 +13,7 @@ compatibility: >-
   Python 3.12 or newer with contextsage 2.x installed. Install
   contextsage[langchain] only when the adapter integrates LangChain.
 metadata:
-  version: "2.0.1"
+  version: "2.0.2"
   documentation: "https://contextsage.readthedocs.io/en/latest/guide/integrations/"
 ---
 

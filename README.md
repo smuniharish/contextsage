@@ -12,18 +12,20 @@
   <a href="https://github.com/smuniharish/contextsage/blob/master/LICENSE"><img src="https://img.shields.io/pypi/l/contextsage" alt="License"></a>
 </p>
 
-**Information-aware context summarization for AI agents.** ContextSage is
-summarization middleware that decides *when* a history must shrink, *what*
-must survive verbatim, and *whether* a summary is safe to apply. It parses
-heterogeneous context (conversation, tool calls and results, JSON, logs,
-code, SQL, search results), compacts repetitive material, has your summary
-model write the summary, validates that selected facts and tool relationships
-survived, and records provenance. Its asynchronous core uses a neutral message
-model and works with any agent framework.
+**Information-aware context summarization for AI agents.** When an agent's
+history grows too long, ContextSage decides *when* to shrink it, *what* must
+survive verbatim, and *whether* the summary is safe to apply.
 
-Summarization must be information-preserving, not merely token-reducing:
-when validation or reduction cannot be made safe, ContextSage keeps or
-restores the original content instead of silently dropping it.
+It parses mixed context (conversation, tool calls and results, JSON, logs,
+code, SQL, search results) and compacts repetitive material before your
+summary model sees it. After the model writes the summary, ContextSage checks
+that selected facts and tool-call pairs survived and records provenance. The
+asynchronous core uses a neutral message model, so it works with any agent
+framework.
+
+A smaller history is only useful if the agent can still finish its task. When
+validation or reduction cannot be made safe, ContextSage keeps or restores
+the original content instead of silently dropping it.
 
 ## Install
 
