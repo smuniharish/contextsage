@@ -13,7 +13,7 @@ compatibility: >-
   Python 3.12 or newer with contextsage 2.x installed. Install
   contextsage[langchain] only when the adapter integrates LangChain.
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
   documentation: "https://contextsage.readthedocs.io/en/latest/guide/integrations/"
 ---
 
@@ -54,8 +54,10 @@ demonstrates implementations.
 3. For a `FrameworkAdapter`, preserve native messages when unchanged and
    round-trip summary `lineage`, group IDs and protected spans through
    framework metadata or checkpoint state. Metadata changes require an update
-   even when content is unchanged. `ToolCall.arguments` is read-only; use
-   `ToolCall.copy_arguments()` when the framework needs a mutable dict.
+   even when content is unchanged. `ToolCall.arguments` accepts JSON-compatible
+   values only and is a deep read-only copy (non-JSON values raise
+   `ConfigurationError`); use `ToolCall.copy_arguments()` when the framework
+   needs an independent mutable dict.
 4. For a custom store, implement agxai's `ProvenanceStore` ABC and follow its
    store contract; its `get`, `parents` and `children` take a `RecordLookup`.
    Register it with `runtime.register(store)`

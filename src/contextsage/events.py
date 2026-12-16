@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from contextsage._frozen import FrozenDict
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+from contextsage.errors import ConfigurationError
 
 __all__ = ["RecoveryStatus", "SummarizationEvent", "ValidationStatus"]
 
@@ -73,6 +72,11 @@ class SummarizationEvent:
         max_request_tokens: Largest complete summary request, as counted by
             the configured summary counter.
         early_stopped: Whether original rewritable messages remain untouched.
+
+    Raises:
+        ConfigurationError: If ``content_kinds`` is not a mapping of
+            non-empty kind names to non-negative integer counts. The mapping
+            is copied and stored read-only.
     """
 
     summary_id: str | None
@@ -103,7 +107,15 @@ class SummarizationEvent:
     early_stopped: bool = False
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "content_kinds", FrozenDict(self.content_kinds))
+        kinds = self.content_kinds
+        if not isinstance(kinds, Mapping):
+            raise ConfigurationError("content_kinds must be a mapping")
+        for kind, count in kinds.items():
+            if not isinstance(kind, str) or not kind:
+                raise ConfigurationError("content_kinds keys must be non-empty strings")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ConfigurationError("content_kinds counts must be non-negative integers")
+        object.__setattr__(self, "content_kinds", FrozenDict(kinds))
 
     def as_dict(self) -> dict[str, object]:
         """Return the event as a JSON-compatible dictionary.

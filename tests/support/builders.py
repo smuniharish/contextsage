@@ -133,8 +133,3 @@ def incident_history(lines: int = 200) -> list[Message]:
         assistant("Switching to customer 456.", id="a3"),
         user("Any update?", id="h3"),
     ]
-
-
-def with_system(messages: Sequence[Message]) -> list[Message]:
-    """Prefix ``messages`` with a system prompt."""
-    return [system(), *messages]

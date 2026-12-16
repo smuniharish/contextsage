@@ -409,6 +409,112 @@ def test_tool_call_copies_are_mutable_and_values_round_trip():
     )
 
 
+def _self_referencing_list() -> list[object]:
+    loop: list[object] = []
+    loop.append(loop)
+    return loop
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"blob": bytearray(b"x")}, r"arguments\['blob'\] must be JSON-compatible, not bytearray"),
+        ({"tags": {"a"}}, "not set"),
+        ({"tags": frozenset()}, "not frozenset"),
+        ({"raw": b"x"}, "not bytes"),
+        ({"handle": object()}, "not object"),
+        ({1: "x"}, "keys must be strings"),
+        ({"n": float("nan")}, "finite"),
+        ({"n": float("inf")}, "finite"),
+        ({"n": float("-inf")}, "finite"),
+        ({"rows": [{"ok": 1}, {"bad": {"x"}}]}, r"arguments\['rows'\]\[1\]\['bad'\]"),
+        ({"loop": _self_referencing_list()}, "refers to itself"),
+    ],
+)
+def test_tool_call_rejects_non_json_arguments(arguments, message):
+    with pytest.raises(ConfigurationError, match=message):
+        ToolCall("c", "search", arguments)
+
+
+def test_tool_call_stores_scalar_subclasses_as_plain_values():
+    class Name(str):
+        __slots__ = ()
+
+    class Level(int):
+        pass
+
+    shared = {"node": "x"}
+    call = ToolCall(
+        "c", "search", {Name("key"): Name("value"), "level": Level(3), "a": shared, "b": shared}
+    )
+    assert [type(key) for key in call.arguments] == [str, str, str, str]
+    assert type(call.arguments["key"]) is str
+    assert type(call.arguments["level"]) is int
+    assert call.arguments["a"] == call.arguments["b"] == {"node": "x"}
+
+
+def test_tool_call_accepts_every_json_scalar():
+    arguments = {"none": None, "yes": True, "no": False, "count": 7, "ratio": 0.5, "text": "t"}
+    call = ToolCall("c", "search", {"values": [arguments]})
+    assert call.arguments == {"values": (arguments,)}
+    copied = call.copy_arguments()
+    assert copied == {"values": [arguments]}
+    assert json.loads(json.dumps(call.arguments)) == copied
+    assert type(copied["values"][0]["yes"]) is bool
+    assert type(copied["values"][0]["ratio"]) is float
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda mapping: mapping.__setitem__("q", 2),
+        lambda mapping: mapping.__delitem__("q"),
+        lambda mapping: mapping.update(q=2),
+        lambda mapping: mapping.clear(),
+        lambda mapping: mapping.pop("q"),
+        lambda mapping: mapping.popitem(),
+        lambda mapping: mapping.setdefault("new", 1),
+        lambda mapping: mapping.__ior__({"q": 2}),
+        lambda mapping: mapping["nested"].__setitem__("x", 2),
+    ],
+    ids=["assign", "delete", "update", "clear", "pop", "popitem", "setdefault", "ior", "nested"],
+)
+def test_tool_call_arguments_reject_every_mutation(mutate):
+    call = ToolCall("c", "search", {"q": 1, "nested": {"x": 1}})
+    restored = pickle.loads(pickle.dumps(call))  # noqa: S301 - round-trips a local value
+    for arguments in (call.arguments, restored.arguments, copy.deepcopy(call).arguments):
+        with pytest.raises(TypeError, match="immutable"):
+            mutate(arguments)
+        assert arguments == {"q": 1, "nested": {"x": 1}}
+
+
+def test_tool_call_arguments_cannot_be_refilled_or_rebuilt_mutably():
+    call = ToolCall("c", "search", {"q": 1})
+    call.arguments.__init__({"q": 2})  # type: ignore[misc]
+    assert call.arguments == {"q": 1}
+    merged = call.arguments | {"q": 2}  # type: ignore[operator]
+    assert merged == {"q": 2}
+    assert type(merged) is dict
+    assert call.arguments == {"q": 1}
+    assert json.loads(json.dumps(call.arguments)) == {"q": 1}
+
+
+@pytest.mark.parametrize(
+    ("content_kinds", "message"),
+    [
+        ([("json", 1)], "must be a mapping"),
+        ({"": 1}, "non-empty strings"),
+        ({1: 1}, "non-empty strings"),
+        ({"json": True}, "non-negative integers"),
+        ({"json": -1}, "non-negative integers"),
+        ({"json": 1.0}, "non-negative integers"),
+    ],
+)
+def test_event_content_kinds_are_validated(content_kinds, message):
+    with pytest.raises(ConfigurationError, match=message):
+        event(content_kinds=content_kinds)
+
+
 def test_event_content_kinds_are_copied_and_read_only():
     kinds = {"json": 1}
     recorded = event(content_kinds=kinds)

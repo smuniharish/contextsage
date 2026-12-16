@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args
 
-from contextsage._frozen import FrozenDict, freeze, thaw
+from contextsage._frozen import FrozenDict, JSONValue, freeze_json, thaw_json
 from contextsage.errors import ConfigurationError
 
 __all__ = ["Fact", "Message", "ProtectedSpan", "Role", "SummaryLineage", "ToolCall"]
@@ -26,15 +26,22 @@ _ROLES = frozenset(get_args(Role.__value__))
 class ToolCall:
     """One tool invocation requested by an assistant message.
 
-    The arguments are copied on construction and stored read-only: nested
-    mappings become read-only dictionaries and lists become tuples, so the
-    call cannot change after it is created. Use `copy_arguments` for a
-    mutable copy to hand to a framework.
+    The arguments are validated and deep-copied on construction and stored
+    read-only: nested mappings become read-only dictionaries and lists become
+    tuples, so neither the caller's input nor the stored value can change the
+    call after it is created. Use `copy_arguments` for an independent mutable
+    copy to hand to a framework.
 
     Attributes:
         id: Identifier that the matching tool result refers to.
         name: Tool name.
-        arguments: JSON-compatible tool arguments.
+        arguments: JSON tool arguments: ``None``, strings, booleans,
+            integers, finite floats, and lists, tuples and string-keyed
+            mappings of those values.
+
+    Raises:
+        ConfigurationError: If ``id`` or ``name`` is not a string, or the
+            arguments are not a JSON object as described above.
     """
 
     id: str
@@ -46,11 +53,11 @@ class ToolCall:
             raise ConfigurationError("tool call id and name must be strings")
         if not isinstance(self.arguments, Mapping):
             raise ConfigurationError("tool call arguments must be a mapping")
-        object.__setattr__(self, "arguments", freeze(self.arguments))
+        object.__setattr__(self, "arguments", freeze_json(self.arguments, path="arguments"))
 
     def copy_arguments(self) -> dict[str, object]:
-        """Return a mutable, JSON-compatible deep copy of the arguments."""
-        return cast("dict[str, object]", thaw(self.arguments))
+        """Return an independent, mutable, JSON-compatible deep copy of the arguments."""
+        return cast("dict[str, object]", thaw_json(cast("JSONValue", self.arguments)))
 
 
 @dataclass(frozen=True, slots=True)

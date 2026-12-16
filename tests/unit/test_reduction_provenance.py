@@ -136,6 +136,40 @@ async def test_mixed_group_uses_only_its_own_sources():
     assert runner_.records == [ReductionRecord(value.summary_id, ("previous", "b2"))]
 
 
+async def test_facts_and_protected_text_come_only_from_source_ancestry():
+    source_fact = Fact("Source ticket is SRC-1", ("SRC-1",))
+    messages = [
+        summary(
+            "dep-summary",
+            "DEP-9 decided",
+            generation=4,
+            group="A",
+            sources=("older",),
+            facts=(DEPENDENCY_FACT,),
+        ),
+        summary(
+            "previous",
+            "SRC-1 and PIN-DEP kept",
+            generation=2,
+            group="B",
+            sources=("b-root",),
+            facts=(source_fact,),
+            protected=("PIN-DEP",),
+        ),
+        Message("user", "more B work", id="b2", group_id="B"),
+    ]
+    runner_ = work(messages, FakeModel("SRC-1 and PIN-DEP kept, more B work."))
+    runner_.facts = (DEPENDENCY_FACT, source_fact)
+    result = await runner_._call(
+        [item(messages, 0, reference=True), item(messages, 1), item(messages, 2)], 100
+    )
+    value = lineage(result)
+    assert value.facts == (source_fact,)
+    assert value.protected_texts == ("PIN-DEP",)
+    assert value.generation == 3
+    assert runner_.records == [ReductionRecord(value.summary_id, ("previous", "b2"))]
+
+
 async def test_overlapping_ancestry_is_recorded_once():
     shared = summary("shared", "shared part one part two", generation=2, group="B")
     messages = [

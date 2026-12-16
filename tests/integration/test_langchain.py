@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, override
 
@@ -150,6 +151,22 @@ def test_adapter_creates_native_messages_for_new_messages():
         ToolMessage,
     ]
     assert created[3].tool_call_id == "c1"  # type: ignore[attr-defined]
+
+
+def test_adapter_round_trips_nested_tool_arguments_independently():
+    args = {"filters": {"tags": ["a", "b"]}, "limit": 2}
+    native = AIMessage(
+        content="", id="a", tool_calls=[{"id": "c1", "name": "search", "args": args}]
+    )
+    (message,) = ADAPTER.to_messages([native])
+    native.tool_calls[0]["args"]["filters"]["tags"].append("mutated")
+    assert message.tool_calls[0].arguments == {"filters": {"tags": ("a", "b")}, "limit": 2}
+    (created,) = ADAPTER.from_messages([replace(message, native=None)])
+    created_args = created.tool_calls[0]["args"]  # type: ignore[attr-defined]
+    assert created_args == {"filters": {"tags": ["a", "b"]}, "limit": 2}
+    assert type(created_args["filters"]["tags"]) is list
+    created_args["filters"]["tags"].append("c")
+    assert message.tool_calls[0].arguments["filters"] == {"tags": ("a", "b")}
 
 
 def test_adapter_rewrites_content_and_marks_summaries():

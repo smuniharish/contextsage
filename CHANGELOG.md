@@ -3,6 +3,28 @@
 Notable changes to ContextSage are recorded here. Entries focus on released
 features and improvements.
 
+## [2.0.1]
+
+- `GroupedReduction` and `TokenizerTokenCounter` are configured from the
+  immutable, validated `GroupedReductionConfig` and
+  `TokenizerTokenCounterConfig`, matching the single-object configuration of
+  every other public component.
+- `ToolCall.arguments` accepts JSON-compatible values only (`None`, strings,
+  booleans, integers, finite floats, string-keyed mappings, lists and tuples)
+  and stores a deep, immutable copy; anything else raises
+  `ConfigurationError` naming the offending path. `ToolCall.copy_arguments()`
+  returns an independent, mutable deep copy for framework adapters.
+- `SummarizationEvent.content_kinds` is validated (non-empty string keys,
+  non-negative integer counts) and stored as an immutable copy.
+- Summary provenance covers only the content a summary replaces: dependency
+  and other reference context reaches the model but never enters source IDs,
+  source-summary IDs, generation, facts, protected text or lineage.
+- The default and supplied agxai runtimes are configured with `XAIConfig`,
+  and components are registered with `runtime.register(component)`.
+- The LangChain summary model's calls carry LangGraph's `TAG_NOSTREAM` tag,
+  keeping summary tokens out of every agent stream.
+- Upgraded to agxai 2.0.2 and the latest stable releases of every dependency.
+
 ## [2.0.0]
 
 - Configured `ContextSummarizer` from one immutable, validated
@@ -12,15 +34,7 @@ features and improvements.
   `summarize(SummarizationRequest) -> SummarizationResult`,
   `lineage(LineageQuery)` and `delete_lineage(LineageDeletion)`.
   `SummarizationResult.changed` reports whether the history was rewritten.
-- Configured the LangChain middleware from `LangChainMiddlewareConfig`, and
-  `GroupedReduction` and `TokenizerTokenCounter` from the immutable
-  `GroupedReductionConfig` and `TokenizerTokenCounterConfig`.
-- `ToolCall.arguments` and `SummarizationEvent.content_kinds` are immutable
-  copies of the supplied mappings; `ToolCall.copy_arguments()` returns a
-  mutable copy for framework adapters.
-- Summary provenance covers only the content a summary replaces: dependency
-  and other reference context reaches the model but never enters source IDs,
-  source-summary IDs, generation, facts, protected text or lineage.
+- Configured the LangChain middleware from `LangChainMiddlewareConfig`.
 - Accepted any agxai `XAIRuntime` directly, so every agxai component
   (provenance stores, providers, capture policies, plugins) is registered
   with agxai's own API.
@@ -40,10 +54,6 @@ features and improvements.
   as written, and never reorders list items; non-standard JSON is left as is.
 - Upgraded to parsefabric 2 and agxai 2 and to the latest stable releases of
   every dependency.
-- The default and supplied agxai runtimes are configured with `XAIConfig`,
-  and components are registered with `runtime.register(component)`.
-- The LangChain summary model's calls carry LangGraph's `TAG_NOSTREAM` tag,
-  keeping summary tokens out of every agent stream.
 
 ## [1.0.2]
 
@@ -75,6 +85,7 @@ features and improvements.
 - Updated package metadata, dependency groups, examples, CI and Zensical
   documentation, with an API reference generated from the source.
 
-[2.0.0]: https://github.com/smuniharish/contextsage/releases/tag/v2.0.0
+[2.0.1]: https://pypi.org/project/contextsage/2.0.1/
+[2.0.0]: https://pypi.org/project/contextsage/2.0.0/
 [1.0.2]: https://pypi.org/project/contextsage/1.0.2/
 [1.0.1]: https://github.com/smuniharish/contextsage/releases/tag/v1.0.1

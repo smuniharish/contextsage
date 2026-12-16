@@ -252,16 +252,24 @@ class ToolCall:
 
 One tool invocation requested by an assistant message.
 
-The arguments are copied on construction and stored read-only: nested
-mappings become read-only dictionaries and lists become tuples, so the
-call cannot change after it is created. Use `copy_arguments` for a
-mutable copy to hand to a framework.
+The arguments are validated and deep-copied on construction and stored
+read-only: nested mappings become read-only dictionaries and lists become
+tuples, so neither the caller's input nor the stored value can change the
+call after it is created. Use `copy_arguments` for an independent mutable
+copy to hand to a framework.
 
 **Attributes**
 
 - `id`: Identifier that the matching tool result refers to.
 - `name`: Tool name.
-- `arguments`: JSON-compatible tool arguments.
+- `arguments`: JSON tool arguments: ``None``, strings, booleans,
+  integers, finite floats, and lists, tuples and string-keyed
+  mappings of those values.
+
+**Raises**
+
+- `ConfigurationError`: If ``id`` or ``name`` is not a string, or the
+  arguments are not a JSON object as described above.
 
 #### `ToolCall.copy_arguments` { #contextsage.ToolCall.copy_arguments }
 
@@ -269,7 +277,7 @@ mutable copy to hand to a framework.
 def copy_arguments(self) -> dict[str, object]: ...
 ```
 
-Return a mutable, JSON-compatible deep copy of the arguments.
+Return an independent, mutable, JSON-compatible deep copy of the arguments.
 
 ### `Fact` { #contextsage.Fact }
 
@@ -1116,6 +1124,12 @@ credentials.
 - `max_request_tokens`: Largest complete summary request, as counted by
   the configured summary counter.
 - `early_stopped`: Whether original rewritable messages remain untouched.
+
+**Raises**
+
+- `ConfigurationError`: If ``content_kinds`` is not a mapping of
+  non-empty kind names to non-negative integer counts. The mapping
+  is copied and stored read-only.
 
 #### `SummarizationEvent.as_dict` { #contextsage.SummarizationEvent.as_dict }
 

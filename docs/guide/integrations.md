@@ -25,7 +25,11 @@ Convert a full history with `adapter.to_messages`, pass it to
 `adapter.from_messages`. Store `Message.lineage`, `group_id` and
 `protected_spans` in framework metadata or checkpoint state so ancestry and
 exact-text requirements survive later turns. Do not reuse a native message
-based on content equality alone when its metadata has changed. See the
+based on content equality alone when its metadata has changed. Tool-call
+arguments must be JSON-compatible: `ToolCall` stores a deep, read-only copy
+and raises `ConfigurationError` for anything else, and
+`ToolCall.copy_arguments()` returns an independent mutable copy for the
+native message. See the
 [custom framework example](https://github.com/smuniharish/contextsage/blob/master/examples/custom_framework.py).
 
 ## LangChain
